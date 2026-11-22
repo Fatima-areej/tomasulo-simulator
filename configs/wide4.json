@@ -1,0 +1,6 @@
+{
+  "issue_width": 4,
+  "commit_width": 4,
+  "cdb_count": 4,
+  "unit_count": {"alu": 4}
+}

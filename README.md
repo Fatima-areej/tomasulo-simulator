@@ -74,16 +74,3 @@ The engine follows these rules, and comments in the code refer to them by number
 10. Register x0 is always zero, and writes to it are ignored.
 11. Instructions always commit in program order, even when they execute out of order.
 12. Each stall cycle is counted under one cause, in this order: ROB full, RS full, RAW dependency, memory dependency, unit busy, CDB busy.
-
-## Status
-
-Done: parser, config, Tomasulo engine with ROB, issue width of 1, 2 or 4, forwarding, stall breakdown, command line tool, web interface and engine tests.
-
-Still to do:
-
-* In order baseline (single issue, stalls on RAW and structural hazards), so we can report speedup
-* Two more test programs: a RAW dependency chain and a long latency `mul` followed by independent instructions
-* Experiments and charts. Experiment 1: issue width 1, 2 and 4 with 1 CDB and commit width 2. Experiment 2: scale issue width, CDBs, commit width and ALUs together
-* Final report and demo
-
-When you change the engine, add a small test to `tests/test_engine.py` that checks the cycle numbers you worked out by hand.

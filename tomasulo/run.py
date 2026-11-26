@@ -1,4 +1,5 @@
 import argparse
+import sys
 
 from .config import Config
 from .engine import TomasuloSim
@@ -20,7 +21,8 @@ def print_table(sim):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Tomasulo + ROB simulator")
+    sys.stdout.reconfigure(encoding="utf-8")   # Windows consoles default to cp1252
+    p =argparse.ArgumentParser(description="Tomasulo + ROB simulator")
     p.add_argument("program")
     p.add_argument("--width", type=int, help="issue width")
     p.add_argument("--cdb", type=int, help="number of CDBs")
@@ -49,7 +51,7 @@ def main():
     print(f"\nConfig: {cfg.summary()}")
     print_table(sim)
     print(f"\nTotal cycles: {sim.total_cycles}   IPC: {sim.ipc:.2f}   CPI: {1 / sim.ipc:.2f}")
-    print(f"Issue stalls: {sim.stalls}")
+    print(f"Stall cycles by cause: {sim.stalls}")
     changed = {f"x{r}": v for r, v in sim.regs.items() if v != r}
     print(f"Registers changed: {changed}")
     print(f"Memory: {sim.memory}")

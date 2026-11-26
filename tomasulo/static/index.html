@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tomasulo Simulator</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Tomasulo Simulator <span class="badge">ROB</span></h1>
+      <p class="subtitle">Out-of-order execution with register renaming, a common data bus and in-order commit</p>
+    </div>
+    <div id="summary" class="summary"></div>
+  </header>
+
+  <main>
+    <!-- Left column: program and hardware settings -->
+    <aside class="panel sidebar">
+      <h2>Program</h2>
+      <select id="example"></select>
+      <textarea id="source" spellcheck="false" wrap="off"></textarea>
+
+      <h2>Hardware</h2>
+      <div id="config" class="config-grid"></div>
+
+      <button id="run" class="primary">Run simulation</button>
+      <div id="error" class="error hidden"></div>
+    </aside>
+
+    <!-- Right column: results -->
+    <section class="results">
+      <div class="stats">
+        <div class="stat"><span>Total cycles</span><strong id="m-cycles">–</strong></div>
+        <div class="stat"><span>IPC</span><strong id="m-ipc">–</strong></div>
+        <div class="stat"><span>CPI</span><strong id="m-cpi">–</strong></div>
+        <div class="stat"><span>CDB utilization</span><strong id="m-cdb">–</strong></div>
+        <div class="stat"><span>Issue stalls</span><strong id="m-stalls">–</strong></div>
+      </div>
+
+      <div class="panel controls">
+        <button id="first" title="First cycle">⏮</button>
+        <button id="prev" title="Previous cycle (←)">◀</button>
+        <button id="play" class="primary" title="Play / pause (space)">▶ Play</button>
+        <button id="next" title="Next cycle (→)">▶</button>
+        <button id="last" title="Last cycle">⏭</button>
+        <input id="slider" type="range" min="0" max="0" value="0">
+        <span id="cycle-label" class="cycle-label">Cycle 0</span>
+      </div>
+
+      <div class="panel cdb-bar" id="cdb"></div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h2>Instruction status</h2>
+          <table id="timing"></table>
+        </div>
+        <div class="panel">
+          <h2>Events this cycle</h2>
+          <ul id="events" class="events"></ul>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Pipeline diagram</h2>
+        <div class="scroll"><table id="pipeline" class="pipeline"></table></div>
+        <div class="legend">
+          <span class="cell-I">I</span> issue
+          <span class="cell-E">E</span> execute
+          <span class="cell-W">W</span> write (CDB)
+          <span class="cell-C">C</span> commit
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h2>Reservation stations</h2>
+          <table id="rs"></table>
+        </div>
+        <div class="panel">
+          <h2>Reorder buffer</h2>
+          <table id="rob"></table>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="panel">
+          <h2>Register status</h2>
+          <div id="regstatus" class="chips"></div>
+        </div>
+        <div class="panel">
+          <h2>Registers (changed)</h2>
+          <div id="regs" class="chips"></div>
+        </div>
+        <div class="panel">
+          <h2>Memory</h2>
+          <div id="memory" class="chips"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

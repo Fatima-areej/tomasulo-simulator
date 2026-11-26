@@ -1,7 +1,7 @@
 import json
 from dataclasses import dataclass, field, asdict
 
-# Which kind of functional unit / reservation station each instruction uses
+# Which functional unit and reservation station type each instruction uses
 OP_UNIT = {"add": "alu", "sub": "alu", "mul": "mul", "lw": "mem", "sw": "mem"}
 UNIT_TYPES = ("alu", "mul", "mem")
 
@@ -42,7 +42,6 @@ class Config:
     def unit_for(self, op: str) -> str:
         return OP_UNIT[op]
 
-    # ---------- loading / saving ----------
     @classmethod
     def from_dict(cls, data: dict) -> "Config":
         base = asdict(cls())                      # start from the defaults
@@ -52,7 +51,7 @@ class Config:
             if isinstance(base[key], dict):
                 if not isinstance(value, dict):
                     raise ConfigError(f"{key} must be an object")
-                base[key].update(value)           # partial override, e.g. only mul latency
+                base[key].update(value)           # so a file can change just one value, like the mul latency
             else:
                 base[key] = value
         return cls(**base)

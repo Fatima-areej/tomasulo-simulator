@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 R_TYPE = {"add", "sub", "mul"}      # op rd, rs1, rs2
-MEM_TYPE = {"lw", "sw"}             # lw rd, imm(rs1)   /   sw rs2, imm(rs1)
+MEM_TYPE = {"lw", "sw"}             # lw rd, imm(rs1)  and  sw rs2, imm(rs1)
 
 class ParseError(Exception):
     def __init__(self, line_no: int, line: str, msg: str):
@@ -13,12 +13,12 @@ class ParseError(Exception):
 
 @dataclass(frozen=True)
 class Instruction:
-    index: int               # position in program 
+    index: int               # position in the program
     op: str                  # "add", "sub", "mul", "lw", "sw"
     rd: Optional[int]        # destination register (None for sw)
-    rs1: Optional[int]       # first source (base register for lw/sw)
+    rs1: Optional[int]       # first source (base register for lw and sw)
     rs2: Optional[int]       # second source (data register for sw)
-    imm: int                 # offset for lw/sw, 0 otherwise
+    imm: int                 # offset for lw and sw, 0 otherwise
     text: str                # original text, for display in tables
 
     @property

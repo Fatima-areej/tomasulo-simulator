@@ -5,7 +5,7 @@ from .config import Config, OP_UNIT
 from .isa import Instruction
 
 
-# ---------- the hardware structures ----------
+# Hardware structures
 
 @dataclass
 class Timing:
@@ -20,9 +20,9 @@ class Timing:
 @dataclass
 class ROBEntry:
     instr: Instruction
-    dest: Optional[int]                 # register written at commit (None for sw / x0)
+    dest: Optional[int]                 # register written at commit (None for sw and for x0)
     value: Optional[int] = None         # result (or the data to store, for sw)
-    address: Optional[int] = None       # memory address, for lw / sw
+    address: Optional[int] = None       # memory address, for lw and sw
     ready_cycle: Optional[int] = None   # cycle the result became ready
 
     @property
@@ -34,11 +34,12 @@ class ROBEntry:
 class RSEntry:
     instr: Instruction
     rob: ROBEntry                # the ROB entry this instruction will fill
-    vj: Optional[int] = None     # operand values...
+    vj: Optional[int] = None     # operand values, once known
     vk: Optional[int] = None
-    qj: Optional[ROBEntry] = None   # ...or the ROB entry that will produce them
+    qj: Optional[ROBEntry] = None   # otherwise the ROB entry that will produce them
     qk: Optional[ROBEntry] = None
     ready_since: Optional[int] = None   # cycle the last operand arrived
+    j_ready_since: Optional[int] = None # cycle the first operand (base register for lw and sw) arrived
     result: Optional[int] = None
     written: bool = False
 
@@ -46,14 +47,17 @@ class RSEntry:
     def operands_ready(self) -> bool:
         return self.qj is None and self.qk is None
 
-# ---------- the simulator ----------
+# The simulator
+
+# README rule 12: each stall cycle is charged to one cause, checked in this order
+STALL_PRIORITY = ("rob_full", "rs_full", "raw", "memory", "unit_busy", "cdb")
 
 class TomasuloSim:
     def __init__(self, program: list[Instruction], config: Config = None,
                  regs: dict = None, memory: dict = None):
         self.program = program
         self.cfg = config or Config()
-        self.regs = regs or {r: r for r in range(32)}      # x_i starts with value i
+        self.regs = dict(regs) if regs else {r: r for r in range(32)}   # x5 starts as 5, and so on
         self.regs[0] = 0
         self.memory = dict(memory or {})
 
@@ -62,37 +66,38 @@ class TomasuloSim:
         self.rob: list[ROBEntry] = []                       # oldest first
         self.rs = {u: [None] * n for u, n in self.cfg.rs_count.items()}
         self.unit_free_at = {u: [1] * n for u, n in self.cfg.unit_count.items()}
-        self.reg_status: dict[int, ROBEntry] = {}           # reg -> ROB entry that will write it
+        self.reg_status: dict[int, ROBEntry] = {}           # register mapped to the ROB entry that will write it
         self.timing = [Timing() for _ in program]
         self.history = []                                   # one snapshot per cycle
         self.events = []                                    # what happened this cycle
-        self.stalls = {"rob_full": 0, "rs_full": 0}
+        self.stalls = {cause: 0 for cause in STALL_PRIORITY}
 
-    # ----- main loop -----
     def run(self, max_cycles: int = 10_000):
         while not self.done():
             self.step()
             if self.cycle > max_cycles:
-                raise RuntimeError("simulation did not finish - possible deadlock")
+                raise RuntimeError("simulation did not finish, possibly a deadlock")
         return self
 
     def done(self) -> bool:
         return self.next_to_issue == len(self.program) and not self.rob
 
     def step(self):
-        """Simulate one clock cycle. Stages run in REVERSE pipeline order so an
-        instruction can't move through two stages in the same cycle."""
+        """Simulate one clock cycle. The stages run backwards (commit first, issue last)
+        so an instruction can't pass through two stages in the same cycle."""
         self.cycle += 1
         self.events = []
         self.committed_now = 0
+        self.stall_causes = set()                           # what held something up this cycle
         self.commit()
         self.write_result()
         self.execute()
         self.issue()
         self.free_finished_stations()
+        self.count_stall()
         self.history.append(self.snapshot())
 
-        # ----- stage 1: issue -----
+    # Stage 1: issue
     def issue(self):
         for _ in range(self.cfg.issue_width):
             if self.next_to_issue == len(self.program):
@@ -102,18 +107,18 @@ class TomasuloSim:
 
             # ROB slots freed by commit this cycle only become usable next cycle
             if len(self.rob) + self.committed_now >= self.cfg.rob_size:
-                self.stalls["rob_full"] += 1
+                self.stall_causes.add("rob_full")
                 self.events.append(f"Issue stall: ROB full ({instr})")
                 return
             slots = self.rs[unit]
             if None not in slots:
-                self.stalls["rs_full"] += 1
+                self.stall_causes.add("rs_full")
                 self.events.append(f"Issue stall: no free {unit.upper()} station ({instr})")
                 return
 
             dest = instr.rd if instr.rd not in (None, 0) else None
             rob = ROBEntry(instr, dest)
-            entry = RSEntry(instr, rob, ready_since=self.cycle)
+            entry = RSEntry(instr, rob, ready_since=self.cycle, j_ready_since=self.cycle)
             entry.vj, entry.qj = self.read_operand(instr.rs1)
             entry.vk, entry.qk = self.read_operand(instr.rs2)
 
@@ -135,21 +140,32 @@ class TomasuloSim:
             return self.regs[reg], None                   # value is in the register file
         if producer.ready_cycle is not None:
             return producer.value, None                   # finished, waiting to commit
-        return None, producer                             # not computed yet -> wait for tag
+        return None, producer                             # not computed yet, so wait for its tag
 
-        # ----- stage 2: execute -----
+    # Stage 2: execute
     def execute(self):
+        # A store's address is computed as soon as its base register is ready,
+        # without waiting for the data, so later loads aren't held up needlessly.
+        for e in self.rs["mem"]:
+            if e is not None and e.instr.op == "sw" and e.rob.address is None \
+                    and e.qj is None and e.j_ready_since < self.cycle:
+                e.rob.address = e.vj + e.instr.imm
+                self.events.append(f"Address of {e.instr} = {e.rob.address}")
+
         waiting = [e for slots in self.rs.values() for e in slots
                    if e is not None and self.timing[e.instr.index].exec_start is None]
         for e in sorted(waiting, key=lambda e: e.instr.index):     # oldest first
             t = self.timing[e.instr.index]
             if not e.operands_ready or e.ready_since >= self.cycle:
+                self.stall_causes.add("raw")
                 continue                     # operands not here yet (or arrived this cycle)
             if e.instr.op == "lw" and not self.load_can_go(e):
+                self.stall_causes.add("memory")
                 continue
             unit = OP_UNIT[e.instr.op]
             free = [i for i, f in enumerate(self.unit_free_at[unit]) if f <= self.cycle]
             if not free:
+                self.stall_causes.add("unit_busy")
                 continue                     # structural hazard: unit busy
             lat = self.cfg.latency[e.instr.op]
             self.unit_free_at[unit][free[0]] = self.cycle + (1 if self.cfg.pipelined_units else lat)
@@ -178,7 +194,7 @@ class TomasuloSim:
             else:
                 e.result = self.memory.get(e.rob.address, 0)
 
-    # ----- memory dependencies -----
+    # Memory dependencies
     def older_stores(self, e: RSEntry):
         return [r for r in self.rob
                 if r.instr.op == "sw" and r.instr.index < e.instr.index]
@@ -188,6 +204,10 @@ class TomasuloSim:
             if s.address is None:
                 self.events.append(f"{e.instr} waits: older store {s.tag} address unknown")
                 return False
+        store = self.youngest_older_store(e)
+        if store is not None and store.value is None:       # README rule 7
+            self.events.append(f"{e.instr} waits: store {store.tag} data not ready")
+            return False
         return True
 
     def youngest_older_store(self, e: RSEntry):
@@ -196,7 +216,7 @@ class TomasuloSim:
         return matches[-1] if matches else None
 
 
-        # ----- stage 3: write result (CDB) -----
+    # Stage 3: write the result on the CDB
     def write_result(self):
         finished = [e for slots in self.rs.values() for e in slots
                     if e is not None and not e.written and e.instr.op != "sw"
@@ -206,6 +226,7 @@ class TomasuloSim:
         for e in finished[:self.cfg.cdb_count]:
             self.broadcast(e)
         for e in finished[self.cfg.cdb_count:]:
+            self.stall_causes.add("cdb")
             self.events.append(f"{e.instr} waits for CDB")
 
         # stores don't use the CDB: they are ready once execution ends
@@ -228,10 +249,11 @@ class TomasuloSim:
                     continue
                 if w.qj is rob:
                     w.vj, w.qj, w.ready_since = e.result, None, self.cycle
+                    w.j_ready_since = self.cycle
                 if w.qk is rob:
                     w.vk, w.qk, w.ready_since = e.result, None, self.cycle
 
-    # ----- stage 4: commit -----
+    # Stage 4: commit
     def commit(self):
         while self.rob and self.committed_now < self.cfg.commit_width:
             head = self.rob[0]
@@ -250,9 +272,8 @@ class TomasuloSim:
             self.rob.pop(0)
             self.committed_now += 1
 
-        # ----- housekeeping -----
     def free_finished_stations(self):
-        """Free stations at the END of the cycle, so they are reusable next cycle."""
+        """Free stations at the end of the cycle, so they can be reused next cycle."""
         for slots in self.rs.values():
             for i, e in enumerate(slots):
                 if e is None:
@@ -261,6 +282,12 @@ class TomasuloSim:
                 store_done = e.instr.op == "sw" and t.exec_end is not None and t.exec_end <= self.cycle
                 if e.written or store_done:
                     slots[i] = None
+
+    def count_stall(self):
+        for cause in STALL_PRIORITY:
+            if cause in self.stall_causes:
+                self.stalls[cause] += 1
+                return
 
     def snapshot(self) -> dict:
         """Everything a viewer needs to draw this cycle."""
@@ -277,7 +304,8 @@ class TomasuloSim:
                        for e in slots] for u, slots in self.rs.items()},
             "rob": [{"tag": r.tag, "instr": r.instr.text,
                      "dest": f"x{r.dest}" if r.dest is not None else
-                             (f"mem[{r.address}]" if r.instr.op == "sw" else "-"),
+                                (f"mem[{r.address if r.address is not None else '?'}]"
+                              if r.instr.op == "sw" else "-"),
                      "value": r.value, "ready": r.ready_cycle is not None}
                     for r in self.rob],
             "reg_status": {f"x{reg}": rob.tag for reg, rob in sorted(self.reg_status.items())},
@@ -285,7 +313,7 @@ class TomasuloSim:
             "memory": dict(self.memory),
         }
 
-    # ----- results -----
+    # Results
     @property
     def total_cycles(self) -> int:
         return max(t.commit for t in self.timing)

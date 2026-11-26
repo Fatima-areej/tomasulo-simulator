@@ -1,74 +1,89 @@
-## Processor Configuration and Timing
+# Tomasulo Simulator with Reorder Buffer
 
-The project simulates an out-of-order processor using Tomasulo's algorithm and a Reorder Buffer (ROB), and compares it with a basic in-order processor. The configuration can be changed through a JSON file to test how different resources affect performance.
+A cycle accurate Python simulator of Tomasulo's algorithm with a Reorder Buffer (ROB). It runs RISC V `add`, `sub`, `mul`, `lw` and `sw` and shows what every instruction does in every cycle.
 
-### Processor Configuration
+## Setup
 
-| Component | Default | Options |
-|---|---:|---|
-| Issue Width | 2 | 1, 2, 4 |
-| Commit Width | 2 | 1, 2, 4 |
-| CDB Count | 1 | 1, 2, 4 |
-| ROB Size | 16 | 8, 16, 32 |
-| ALU Reservation Stations | 4 | Configurable |
-| MUL Reservation Stations | 2 | Configurable |
-| Memory Reservation Stations | 3 | Configurable |
-| ALU Units | 2 | Configurable |
-| Multiplier Units | 1 | Configurable |
-| Memory Units | 1 | Configurable |
+Needs Python 3.10 or newer.
 
-### Instruction Latency
+```
+python -m venv .venv
+.venv\Scripts\activate          (Windows)
+source .venv/bin/activate       (Mac or Linux)
+pip install -r requirements.txt
+pytest                          (all tests should pass)
+```
 
-| Instruction | Latency | Unit |
-|---|---:|---|
-| ADD | 1 cycle | ALU |
-| SUB | 1 cycle | ALU |
-| MUL | 4 cycles | Multiplier |
-| LW | 3 cycles | Memory |
-| SW | 2 cycles | Memory |
+## Running it
 
-All latencies are configurable. Functional units are non-pipelined, meaning they must finish one instruction before starting another. Memory uses fixed latency with no cache hierarchy. The simulator supports `add`, `sub`, `mul`, `lw` and `sw`, with no branches or branch prediction.
+Command line, prints the cycle table and metrics:
 
-### Execution Modes
+```
+python -m tomasulo.run programs/mixed.s
+python -m tomasulo.run programs/mixed.s --width 4 --trace
+python -m tomasulo.run programs/mixed.s --config configs/wide4.json
+```
 
-- **In-order:** Instructions issue and execute in program order. A waiting instruction blocks those behind it.
-- **Tomasulo with ROB:** Instructions issue in order but can execute out of order. Register renaming handles false dependencies, while the ROB ensures they commit in order.
-- **Superscalar (N-way):** The Tomasulo processor with an issue width of 1, 2 or 4.
+Web interface, with step and play controls, at http://localhost:5000:
 
-### Execution Rules
+```
+python -m tomasulo.server
+```
 
-1. Instructions need a free reservation station and ROB entry before issuing.
-2. Execution starts one cycle after all operands are available, if the required unit is free.
-3. When multiple results are ready, the oldest instruction gets priority for the CDB.
-4. Stores do not use the CDB and become ready in the ROB after execution.
-5. Stores update memory only when they commit.
-6. Loads wait if an older store has an unknown address.
-7. If an older store targets the same address, the load uses forwarding. It waits if the store's data is not ready.
-8. If multiple older stores match, the load uses the youngest one.
-9. Forwarding does not reduce the normal load latency.
-10. Register `x0` always contains zero, and writes to it are ignored.
+## Project layout
+
+| Path | What it holds |
+|---|---|
+| `tomasulo/isa.py` | Parser: turns a program file into instructions |
+| `tomasulo/config.py` | Hardware settings, their defaults and validation |
+| `tomasulo/engine.py` | The simulator: reservation stations, renaming, CDB, ROB |
+| `tomasulo/run.py` | Command line tool |
+| `tomasulo/server.py`, `tomasulo/static/` | Web interface (Flask server and page) |
+| `programs/` | Example programs. Any `.s` file here also shows up in the web page |
+| `configs/` | Hardware configs in JSON. List only what you change, the rest stays default |
+| `tests/` | Tests for the parser, config and engine |
+
+The engine runs one cycle at a time in `TomasuloSim.step()`. The stages run backwards (commit, write result, execute, issue) so an instruction can't pass through two stages in one cycle. After each cycle it saves a snapshot in `sim.history`, which is what the command line tool and the web page display. Per instruction timing is in `sim.timing`, and stall counts are in `sim.stalls`.
+
+## Default hardware
+
+| Setting | Default | | Instruction | Latency | Unit |
+|---|---:|---|---|---:|---|
+| Issue width | 2 | | add | 1 | ALU |
+| Commit width | 2 | | sub | 1 | ALU |
+| CDBs | 1 | | mul | 4 | Multiplier |
+| ROB entries | 16 | | lw | 3 | Memory |
+| Stations (ALU, MUL, MEM) | 4, 2, 3 | | sw | 2 | Memory |
+| Units (ALU, MUL, MEM) | 2, 1, 1 | | | | |
+
+Everything is configurable. Units are not pipelined by default (one instruction at a time), and memory has a fixed latency with no cache. Registers start as x5 = 5 and so on, and memory starts empty (reads as 0).
+
+## Execution rules
+
+The engine follows these rules, and comments in the code refer to them by number.
+
+1. An instruction needs a free reservation station and ROB entry to issue.
+2. Execution starts the cycle after all operands are available, if a unit is free.
+3. When several results are ready, the oldest instruction gets the CDB first.
+4. Stores don't use the CDB. They are ready in the ROB once they finish executing.
+5. Stores write memory only when they commit.
+6. A load waits while any older store's address is still unknown. A store works out its address as soon as its base register is ready, without waiting for its data.
+7. If an older store has the same address, the load takes the value from that store (forwarding), and waits if the store's data isn't ready yet.
+8. If several older stores match, the load uses the youngest one.
+9. Forwarding doesn't shorten the normal load latency.
+10. Register x0 is always zero, and writes to it are ignored.
 11. Instructions always commit in program order, even when they execute out of order.
-12. Each stall cycle is assigned one main cause, using this priority: ROB full, RS full, RAW dependency, memory dependency, unit busy, then CDB contention.
+12. Each stall cycle is counted under one cause, in this order: ROB full, RS full, RAW dependency, memory dependency, unit busy, CDB busy.
 
-### Performance Experiments
+## Status
 
-**Experiment 1: Fixed Resources**
+Done: parser, config, Tomasulo engine with ROB, issue width of 1, 2 or 4, forwarding, stall breakdown, command line tool, web interface and engine tests.
 
-Test issue widths of 1, 2 and 4 while keeping the CDB at 1 and commit width at 2. This helps identify bottlenecks when issue width increases.
+Still to do:
 
-**Experiment 2: Scaled Resources**
+* In order baseline (single issue, stalls on RAW and structural hazards), so we can report speedup
+* Two more test programs: a RAW dependency chain and a long latency `mul` followed by independent instructions
+* Experiments and charts. Experiment 1: issue width 1, 2 and 4 with 1 CDB and commit width 2. Experiment 2: scale issue width, CDBs, commit width and ALUs together
+* Final report and demo
 
-Increase issue width, CDB count, commit width and ALU count together (1, 2 and 4). This shows how performance changes when more resources are available to handle instructions in parallel.
-
-### Performance Metrics
-
-The simulator will track:
-
-- Total execution cycles
-- CPI and IPC
-- Speedup over the in-order processor
-- Functional unit and CDB utilization
-- Average ROB occupancy
-- Stall breakdown: RAW, structural, ROB full, RS full, memory dependency and CDB contention
-
-These results will help explain not just which configuration is faster, but also what affects its performance.
+When you change the engine, add a small test to `tests/test_engine.py` that checks the cycle numbers you worked out by hand.

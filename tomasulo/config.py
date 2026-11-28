@@ -65,5 +65,6 @@ class Config:
         return asdict(self)
 
     def summary(self) -> str:
+        mode = " · Pipelined" if self.pipelined_units else ""
         return (f"Issue {self.issue_width}-way · ROB {self.rob_size} · "
-                f"CDB {self.cdb_count} · Commit {self.commit_width}/cycle")
+                f"CDB {self.cdb_count} · Commit {self.commit_width}/cycle{mode}")

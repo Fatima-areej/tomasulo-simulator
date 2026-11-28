@@ -321,3 +321,26 @@ class TomasuloSim:
     @property
     def ipc(self) -> float:
         return len(self.program) / self.total_cycles
+
+    def metrics(self) -> dict:
+        """Compute summary metrics including functional-unit and CDB utilization."""
+        return compute_metrics(self)
+
+
+def compute_metrics(sim) -> dict:
+    """Shared metrics calculation for TomasuloSim and InOrderSim."""
+    cycles = sim.total_cycles
+    busy = {u: 0 for u in sim.cfg.unit_count}
+    for instr in sim.program:
+        # a pipelined unit is only blocked for 1 cycle per instruction
+        busy[OP_UNIT[instr.op]] += 1 if sim.cfg.pipelined_units else sim.cfg.latency[instr.op]
+    writes = sum(1 for t in sim.timing if t.write is not None)
+    return {
+        "cycles": cycles,
+        "instructions": len(sim.program),
+        "ipc": round(sim.ipc, 2),
+        "cpi": round(1 / sim.ipc, 2),
+        "stalls": dict(sim.stalls),
+        "unit_utilization": {u: round(busy[u] / (cycles * sim.cfg.unit_count[u]), 2) for u in busy},
+        "cdb_utilization": round(writes / (cycles * sim.cfg.cdb_count), 2),
+    }

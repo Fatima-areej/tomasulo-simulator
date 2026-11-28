@@ -3,6 +3,7 @@ import sys
 
 from .config import Config
 from .engine import TomasuloSim
+from .inorder import InOrderSim
 from .isa import parse_file
 
 
@@ -22,35 +23,58 @@ def print_table(sim):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")   # Windows consoles default to cp1252
-    p =argparse.ArgumentParser(description="Tomasulo + ROB simulator")
+    p = argparse.ArgumentParser(description="Tomasulo + ROB simulator")
     p.add_argument("program")
     p.add_argument("--width", type=int, help="issue width")
     p.add_argument("--cdb", type=int, help="number of CDBs")
     p.add_argument("--commit", type=int, help="commit width")
+    p.add_argument("--rob", type=int, help="ROB size")
+    p.add_argument("--pipelined", action="store_true", default=None, help="pipelined functional units")
+    p.add_argument("--mode", choices=["tomasulo", "inorder"], default="tomasulo",
+                   help="scheduler mode (default: tomasulo)")
     p.add_argument("--trace", action="store_true", help="print what happens every cycle")
     p.add_argument("--config", help="JSON config file (flags override it)")
     a = p.parse_args()
 
-    overrides = {k: v for k, v in
-                 {"issue_width": a.width, "cdb_count": a.cdb, "commit_width": a.commit}.items()
-                 if v is not None}
-    
+    overrides = {k: v for k, v in {
+        "issue_width": a.width,
+        "cdb_count": a.cdb,
+        "commit_width": a.commit,
+        "rob_size": a.rob,
+        "pipelined_units": a.pipelined,
+    }.items() if v is not None}
+
     base = Config.from_file(a.config).to_dict() if a.config else {}
     base.update(overrides)
     cfg = Config.from_dict(base)
-    
-    sim = TomasuloSim(parse_file(a.program), cfg).run()
+
+    program = parse_file(a.program)
+    if not program:
+        print("Error: program is empty.", file=sys.stderr)
+        sys.exit(1)
+
+    sim_cls = InOrderSim if a.mode == "inorder" else TomasuloSim
+    sim = sim_cls(program, cfg).run()
 
     if a.trace:
         for snap in sim.history:
             print(f"\n=== Cycle {snap['cycle']} ===")
             for ev in snap["events"]:
                 print("  " + ev)
-            print("  ROB:", ", ".join(f"{r['tag']}{'*' if r['ready'] else ''}" for r in snap["rob"]) or "empty")
+            if a.mode == "tomasulo":
+                print("  ROB:", ", ".join(f"{r['tag']}{'*' if r['ready'] else ''}" for r in snap["rob"]) or "empty")
 
-    print(f"\nConfig: {cfg.summary()}")
+    m = sim.metrics()
+    util = ", ".join(f"{u.upper()} {v:.0%}" for u, v in m["unit_utilization"].items())
+    mode_label = "In-Order Baseline" if a.mode == "inorder" else "Tomasulo + ROB"
+    print(f"\nMode: {mode_label}   Config: {cfg.summary()}")
     print_table(sim)
-    print(f"\nTotal cycles: {sim.total_cycles}   IPC: {sim.ipc:.2f}   CPI: {1 / sim.ipc:.2f}")
+    print(f"\nTotal cycles: {m['cycles']}   IPC: {m['ipc']:.2f}   CPI: {m['cpi']:.2f}")
+    if a.mode == "tomasulo":
+        baseline = InOrderSim(program, cfg).run()
+        speedup = baseline.total_cycles / sim.total_cycles
+        print(f"Baseline (in-order): {baseline.total_cycles} cycles   Speedup: {speedup:.2f}x")
+    print(f"Unit utilization: {util}   CDB utilization: {m['cdb_utilization']:.0%}")
     print(f"Stall cycles by cause: {sim.stalls}")
     changed = {f"x{r}": v for r, v in sim.regs.items() if v != r}
     print(f"Registers changed: {changed}")

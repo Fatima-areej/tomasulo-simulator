@@ -3,8 +3,10 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from .config import Config, ConfigError, OP_UNIT
+from .compare import compare_programs, compare_widths
+from .config import Config, ConfigError
 from .engine import TomasuloSim
+from .inorder import InOrderSim
 from .isa import parse_program, ParseError
 
 PROGRAMS_DIR = Path(__file__).resolve().parent.parent / "programs"
@@ -33,41 +35,55 @@ def simulate():
     data = request.get_json(force=True, silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "Request body must be a JSON object."}), 400
+    mode = data.get("mode", "tomasulo")
+    if mode not in ("tomasulo", "inorder"):
+        return jsonify({"error": f"Unknown mode '{mode}'."}), 400
     try:
         program = parse_program(data.get("source", ""))
         if not program:
             raise ValueError("The program is empty.")
         cfg = Config.from_dict(data.get("config", {}))
-        sim = TomasuloSim(program, cfg).run()
+        sim_cls = InOrderSim if mode == "inorder" else TomasuloSim
+        sim = sim_cls(program, cfg).run()
+        baseline = sim if mode == "inorder" else InOrderSim(program, cfg).run()
     except (ParseError, ConfigError, ValueError, RuntimeError) as e:
         return jsonify({"error": str(e)}), 400
 
+    metrics = sim.metrics()
+    metrics["baseline_cycles"] = baseline.total_cycles
+    metrics["speedup"] = round(baseline.total_cycles / sim.total_cycles, 2)
+
     return jsonify({
+        "mode": mode,
         "summary": cfg.summary(),
         "config": cfg.to_dict(),
         "program": [{"text": i.text, "op": i.op} for i in program],
         "timing": [asdict(t) for t in sim.timing],
         "history": sim.history,
-        "metrics": compute_metrics(sim, cfg),
+        "metrics": metrics,
     })
 
 
-def compute_metrics(sim, cfg):
-    cycles = sim.total_cycles
-    busy = {u: 0 for u in cfg.unit_count}
-    for instr in sim.program:
-        # a pipelined unit is only blocked for 1 cycle per instruction
-        busy[OP_UNIT[instr.op]] += 1 if cfg.pipelined_units else cfg.latency[instr.op]
-    writes = sum(1 for t in sim.timing if t.write is not None)
-    return {
-        "cycles": cycles,
-        "instructions": len(sim.program),
-        "ipc": round(sim.ipc, 2),
-        "cpi": round(1 / sim.ipc, 2),
-        "stalls": sim.stalls,
-        "unit_utilization": {u: round(busy[u] / (cycles * cfg.unit_count[u]), 2) for u in busy},
-        "cdb_utilization": round(writes / (cycles * cfg.cdb_count), 2),
-    }
+@app.post("/api/compare")
+def compare():
+    data = request.get_json(force=True, silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be a JSON object."}), 400
+    try:
+        program = parse_program(data.get("source", ""))
+        if not program:
+            raise ValueError("The program is empty.")
+        cfg = Config.from_dict(data.get("config", {}))
+        all_programs = {
+            p.stem: parse_program(p.read_text())
+            for p in sorted(PROGRAMS_DIR.glob("*.s"))
+        }
+        return jsonify({
+            "by_width": compare_widths(program, cfg),
+            "by_program": compare_programs(all_programs, cfg),
+        })
+    except (ParseError, ConfigError, ValueError, RuntimeError) as e:
+        return jsonify({"error": str(e)}), 400
 
 
 if __name__ == "__main__":

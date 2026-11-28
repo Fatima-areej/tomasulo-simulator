@@ -19,6 +19,12 @@
   <main>
     <!-- Left column: program and hardware settings -->
     <aside class="panel sidebar">
+      <h2>Scheduler</h2>
+      <select id="mode">
+        <option value="tomasulo">Tomasulo + ROB</option>
+        <option value="inorder">In-Order Baseline</option>
+      </select>
+
       <h2>Program</h2>
       <select id="example"></select>
       <textarea id="source" spellcheck="false" wrap="off"></textarea>
@@ -34,9 +40,11 @@
     <section class="results">
       <div class="stats">
         <div class="stat"><span>Total cycles</span><strong id="m-cycles">–</strong></div>
+        <div class="stat"><span>Speedup vs in-order</span><strong id="m-speedup">–</strong></div>
         <div class="stat"><span>IPC</span><strong id="m-ipc">–</strong></div>
         <div class="stat"><span>CPI</span><strong id="m-cpi">–</strong></div>
         <div class="stat"><span>CDB utilization</span><strong id="m-cdb">–</strong></div>
+        <div class="stat"><span>Unit utilization</span><strong id="m-units" class="stat-sub">–</strong></div>
         <div class="stat"><span>Issue stalls</span><strong id="m-stalls">–</strong></div>
       </div>
 
@@ -97,6 +105,26 @@
         <div class="panel">
           <h2>Memory</h2>
           <div id="memory" class="chips"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="compare-head">
+          <h2>Comparison &amp; Charts (In-Order vs. Tomasulo + ROB)</h2>
+          <div class="compare-legend">
+            <span class="dot ino"></span>In-Order
+            <span class="dot tom"></span>Tomasulo + ROB
+          </div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <h3>Current Program Across Issue Widths (IPC)</h3>
+            <div id="chart-widths" class="chart"></div>
+          </div>
+          <div>
+            <h3>All Example Programs (Total Cycles)</h3>
+            <div id="chart-programs" class="chart"></div>
+          </div>
         </div>
       </div>
     </section>

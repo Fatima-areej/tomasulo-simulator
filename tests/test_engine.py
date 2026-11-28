@@ -104,3 +104,14 @@ def test_each_stall_cycle_counted_once():
     sim = run("mul x1, x2, x3\nadd x4, x1, x5\nadd x6, x4, x7")
     assert sim.stalls["raw"] > 0
     assert sum(sim.stalls.values()) <= sim.total_cycles
+
+
+def test_metrics_include_unit_and_cdb_utilization():
+    sim = run("add x1, x2, x3\nmul x4, x5, x6")
+    m = sim.metrics()
+    assert m["cycles"] == sim.total_cycles
+    assert m["instructions"] == 2
+    assert m["cdb_utilization"] == round(2 / (sim.total_cycles * 1), 2)
+    assert m["unit_utilization"]["alu"] == round(1 / (sim.total_cycles * 2), 2)
+    assert m["unit_utilization"]["mul"] == round(4 / (sim.total_cycles * 1), 2)
+    assert m["unit_utilization"]["mem"] == 0.0

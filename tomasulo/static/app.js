@@ -7,11 +7,12 @@ const $ = (id) => document.getElementById(id);
 
 // Hardware settings form
 const CONFIG_FIELDS = [
-  { group: "Widths" },
+  { group: "Widths & mode" },
   { key: "issue_width", label: "Issue width" },
   { key: "commit_width", label: "Commit width" },
   { key: "cdb_count", label: "CDBs" },
   { key: "rob_size", label: "ROB entries" },
+  { key: "pipelined_units", label: "Pipelined units", type: "checkbox" },
   { group: "Functional units" },
   { key: "unit_count.alu", label: "ALUs" },
   { key: "unit_count.mul", label: "Multipliers" },
@@ -37,8 +38,13 @@ function buildConfigForm(defaults) {
     }
     const [a, b] = f.key.split(".");
     const value = b ? defaults[a][b] : defaults[a];
-    box.insertAdjacentHTML("beforeend",
-      `<label>${f.label}<input type="number" min="1" data-key="${f.key}" value="${value}"></label>`);
+    if (f.type === "checkbox") {
+      box.insertAdjacentHTML("beforeend",
+        `<label class="checkbox"><input type="checkbox" data-key="${f.key}" ${value ? "checked" : ""}>${f.label}</label>`);
+    } else {
+      box.insertAdjacentHTML("beforeend",
+        `<label>${f.label}<input type="number" min="1" data-key="${f.key}" value="${value}"></label>`);
+    }
   }
 }
 
@@ -46,7 +52,7 @@ function readConfig() {
   const cfg = {};
   document.querySelectorAll("#config input").forEach((input) => {
     const [a, b] = input.dataset.key.split(".");
-    const v = parseInt(input.value, 10);
+    const v = input.type === "checkbox" ? input.checked : parseInt(input.value, 10);
     if (b) (cfg[a] ??= {})[b] = v;
     else cfg[a] = v;
   });
@@ -60,7 +66,11 @@ async function runSimulation() {
   const res = await fetch("/api/simulate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source: $("source").value, config: readConfig() }),
+    body: JSON.stringify({
+      source: $("source").value,
+      config: readConfig(),
+      mode: $("mode").value,
+    }),
   });
   const data = await res.json();
   if (!res.ok) {
@@ -72,16 +82,78 @@ async function runSimulation() {
   $("slider").max = result.history.length;
   showMetrics();
   goTo(0);
+  loadComparison();
+}
+
+async function loadComparison() {
+  const res = await fetch("/api/compare", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: $("source").value, config: readConfig() }),
+  });
+  if (!res.ok) return;
+  const cmp = await res.json();
+  renderCompareWidths(cmp.by_width);
+  renderComparePrograms(cmp.by_program);
+}
+
+function barRow(label, inoVal, tomVal, maxVal, fmt, extra) {
+  const inoPct = maxVal > 0 ? Math.max(4, (inoVal / maxVal) * 100) : 0;
+  const tomPct = maxVal > 0 ? Math.max(4, (tomVal / maxVal) * 100) : 0;
+  return `<div class="chart-row">
+    <div class="chart-label">${label} <span class="muted">${extra}</span></div>
+    <div class="chart-bars">
+      <div class="bar-line"><span class="bar ino" style="width:${inoPct}%"></span><span class="bar-val">${fmt(inoVal)}</span></div>
+      <div class="bar-line"><span class="bar tom" style="width:${tomPct}%"></span><span class="bar-val">${fmt(tomVal)}</span></div>
+    </div>
+  </div>`;
+}
+
+function renderCompareWidths(rows) {
+  const maxIpc = Math.max(...rows.flatMap((r) => [r.inorder.ipc, r.tomasulo.ipc]), 1);
+  $("chart-widths").innerHTML = rows.map((r) =>
+    barRow(
+      `${r.width}-way`,
+      r.inorder.ipc,
+      r.tomasulo.ipc,
+      maxIpc,
+      (v) => v.toFixed(2),
+      `(${r.speedup.toFixed(2)}×)`
+    )
+  ).join("");
+}
+
+function renderComparePrograms(rows) {
+  const maxCyc = Math.max(...rows.flatMap((r) => [r.inorder.cycles, r.tomasulo.cycles]), 1);
+  $("chart-programs").innerHTML = rows.map((r) =>
+    barRow(
+      r.name,
+      r.inorder.cycles,
+      r.tomasulo.cycles,
+      maxCyc,
+      (v) => `${v} cyc`,
+      `(${r.speedup.toFixed(2)}×)`
+    )
+  ).join("");
 }
 
 function showMetrics() {
   const m = result.metrics;
   $("summary").textContent = result.summary;
   $("m-cycles").textContent = m.cycles;
+  $("m-speedup").textContent = result.mode === "inorder"
+    ? "1.00×"
+    : `${m.speedup.toFixed(2)}×`;
+  $("m-speedup").title = `In-order baseline: ${m.baseline_cycles} cycles`;
   $("m-ipc").textContent = m.ipc.toFixed(2);
   $("m-cpi").textContent = m.cpi.toFixed(2);
   $("m-cdb").textContent = Math.round(m.cdb_utilization * 100) + "%";
-  $("m-stalls").textContent = m.stalls.rob_full + m.stalls.rs_full;
+  $("m-units").textContent = Object.entries(m.unit_utilization)
+    .map(([u, v]) => `${u.toUpperCase()} ${Math.round(v * 100)}%`)
+    .join(" · ");
+  $("m-stalls").textContent = result.mode === "inorder"
+    ? (m.stalls.raw + m.stalls.waw + m.stalls.war + m.stalls.memory + m.stalls.unit_busy)
+    : (m.stalls.rob_full + m.stalls.rs_full);
 }
 
 // Moving through cycles
@@ -178,7 +250,7 @@ function renderEvents(snap) {
     return;
   }
   const cls = (e) => e.startsWith("CDB") ? "cdb" : e.includes("stall") || e.includes("wait") ? "stall"
-                   : e.startsWith("Commit") ? "commit" : "";
+    : e.startsWith("Commit") ? "commit" : "";
   $("events").innerHTML = snap.events.length
     ? snap.events.map((e) => `<li class="${cls(e)}">${e}</li>`).join("")
     : `<li class="muted">Nothing new. Instructions are executing or waiting.</li>`;
@@ -261,6 +333,7 @@ async function init() {
   if (programs.mixed) select.value = "mixed";
   $("source").value = programs[select.value] || "";
 
+  $("mode").onchange = runSimulation;
   $("run").onclick = runSimulation;
   $("first").onclick = () => goTo(0);
   $("prev").onclick = () => goTo(cycle - 1);

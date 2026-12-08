@@ -15,7 +15,8 @@ def test_comments_and_blank_lines_ignored():
     assert [i.index for i in prog] == [0, 1]
     assert prog[1].imm == -4
 
-@pytest.mark.parametrize("bad", ["add x1, x2", "mul x40, x1, x2", "div x1, x2, x3", "lw x1, x2"])
+@pytest.mark.parametrize("bad", ["add x1, x2", "mul x40, x1, x2", "mod x1, x2, x3", "lw x1, x2",
+                                 "beq x1, x2, nowhere", "a: add x1, x2, x3\na: sub x1, x2, x3"])
 def test_bad_input_raises(bad):
     with pytest.raises(ParseError):
         parse_program(bad)

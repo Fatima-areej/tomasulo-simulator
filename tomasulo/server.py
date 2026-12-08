@@ -5,11 +5,13 @@ from flask import Flask, jsonify, request, send_from_directory
 
 from .compare import compare_programs, compare_widths
 from .config import Config, ConfigError
-from .engine import TomasuloSim
+from .engine import NoROBSim, TomasuloSim
 from .inorder import InOrderSim
 from .isa import parse_program, ParseError
 
 PROGRAMS_DIR = Path(__file__).resolve().parent.parent / "programs"
+
+SIMULATORS = {"tomasulo": TomasuloSim, "norob": NoROBSim, "inorder": InOrderSim}
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 
@@ -36,15 +38,14 @@ def simulate():
     if not isinstance(data, dict):
         return jsonify({"error": "Request body must be a JSON object."}), 400
     mode = data.get("mode", "tomasulo")
-    if mode not in ("tomasulo", "inorder"):
+    if mode not in SIMULATORS:
         return jsonify({"error": f"Unknown mode '{mode}'."}), 400
     try:
         program = parse_program(data.get("source", ""))
         if not program:
             raise ValueError("The program is empty.")
         cfg = Config.from_dict(data.get("config", {}))
-        sim_cls = InOrderSim if mode == "inorder" else TomasuloSim
-        sim = sim_cls(program, cfg).run()
+        sim = SIMULATORS[mode](program, cfg).run()
         baseline = sim if mode == "inorder" else InOrderSim(program, cfg).run()
     except (ParseError, ConfigError, ValueError, RuntimeError) as e:
         return jsonify({"error": str(e)}), 400
@@ -57,7 +58,10 @@ def simulate():
         "mode": mode,
         "summary": cfg.summary(),
         "config": cfg.to_dict(),
-        "program": [{"text": i.text, "op": i.op} for i in program],
+        # one row per instruction run (a loop body appears once per iteration),
+        # in the order they were fetched, including wrong-path ones that were flushed
+        "program": [{"text": i.text, "op": i.op, "pc": i.pc} for i in sim.trace],
+        "static_count": len(program),
         "timing": [asdict(t) for t in sim.timing],
         "history": sim.history,
         "metrics": metrics,

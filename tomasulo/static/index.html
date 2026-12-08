@@ -4,131 +4,341 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Tomasulo Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="icon" href="data:,">
 </head>
 <body>
-  <header>
-    <div>
-      <h1>Tomasulo Simulator <span class="badge">ROB</span></h1>
-      <p class="subtitle">Out-of-order execution with register renaming, a common data bus and in-order commit</p>
+
+  <!-- ================= Header + section navigation ================= -->
+  <header class="top">
+    <a class="brand" href="#setup">
+      <span class="mark">T</span>
+      <span class="brand-text"><b>Tomasulo Simulator</b><small>Out-of-order execution, one clock cycle at a time</small></span>
+    </a>
+    <nav class="tabs" aria-label="Sections">
+      <a href="#setup" data-screen="setup"><span>01</span>Setup</a>
+      <a href="#watch" data-screen="watch"><span>02</span>Watch</a>
+      <a href="#inside" data-screen="inside"><span>03</span>Inside</a>
+      <a href="#results" data-screen="results"><span>04</span>Results</a>
+    </nav>
+    <div class="top-actions">
+      <button id="open-guide" class="btn">How it works</button>
+      <button id="open-tour" class="btn">Tour</button>
     </div>
-    <div id="summary" class="summary"></div>
   </header>
 
-  <main>
-    <!-- Left column: program and hardware settings -->
-    <aside class="panel sidebar">
-      <h2>Scheduler</h2>
-      <select id="mode">
-        <option value="tomasulo">Tomasulo + ROB</option>
-        <option value="inorder">In-Order Baseline</option>
+  <!-- What is loaded right now: visible on every screen except Setup -->
+  <div class="context" id="context">
+    <span id="ctx-text"></span>
+    <a href="#setup">Change</a>
+  </div>
+
+  <!-- ================= 01 SETUP ================= -->
+  <section class="screen" id="screen-setup">
+    <div class="screen-head">
+      <span class="screen-no">01</span>
+      <div>
+        <h1>Set up the run</h1>
+        <p>Choose a program and a processor, then press <b>Start</b> to watch it run cycle by cycle.</p>
+      </div>
+    </div>
+
+    <div class="setup-grid">
+      <div class="col">
+        <h2 class="label"><span>A</span>Program</h2>
+        <div id="examples" class="examples"></div>
+
+        <details class="fold" id="editor-fold">
+          <summary>Write your own code</summary>
+          <div class="fold-body">
+            <textarea id="source" spellcheck="false" wrap="off" aria-label="Program source"></textarea>
+            <div class="cheat">
+              <div><code>add x1, x2, x3</code><span>x1 = x2 + x3</span></div>
+              <div><code>sub x1, x2, x3</code><span>x1 = x2 − x3</span></div>
+              <div><code>mul x1, x2, x3</code><span>x1 = x2 × x3</span></div>
+              <div><code>div x1, x2, x3</code><span>x1 = x2 ÷ x3 (slow)</span></div>
+              <div><code>addi x1, x2, 5</code><span>x1 = x2 + 5</span></div>
+              <div><code>and/or/xor</code><span>bitwise, like add</span></div>
+              <div><code>slt x1, x2, x3</code><span>x1 = 1 if x2 &lt; x3, else 0</span></div>
+              <div><code>lw  x1, 4(x2)</code><span>x1 = memory[x2 + 4]</span></div>
+              <div><code>sw  x1, 0(x2)</code><span>memory[x2 + 0] = x1</span></div>
+              <div><code>loop:</code><span>a label to jump to</span></div>
+              <div><code>bne x1, x2, loop</code><span>jump if x1 ≠ x2 (also beq =, blt &lt;)</span></div>
+              <div><code># note</code><span>comment, ignored</span></div>
+            </div>
+            <p class="note">Registers start with their own number (x5 = 5). x0 is always 0. Memory starts at 0.</p>
+            <button id="run" class="btn">Use this code <kbd>Ctrl</kbd>+<kbd>Enter</kbd></button>
+          </div>
+        </details>
+      </div>
+
+      <div class="col">
+        <h2 class="label"><span>B</span>Processor</h2>
+        <div class="modes" role="radiogroup" aria-label="Processor type">
+          <button class="mode active" data-mode="tomasulo" role="radio" aria-checked="true">
+            <strong>Out of order + ROB</strong>
+            <span>Tomasulo with a reorder buffer. Ready instructions run early, results are saved in order, and it <em>guesses</em> where branches go.</span>
+          </button>
+          <button class="mode" data-mode="norob" role="radio" aria-checked="false">
+            <strong>Out of order, no ROB</strong>
+            <span>The original 1967 Tomasulo. Results go straight into the registers, so it can't undo a wrong guess: it stops at every branch until it knows the way.</span>
+          </button>
+          <button class="mode" data-mode="inorder" role="radio" aria-checked="false">
+            <strong>In order</strong>
+            <span>The simple baseline. If the next instruction isn't ready, everything behind it waits too.</span>
+          </button>
+        </div>
+        <label class="compare-opt" id="compare-opt">
+          <input type="checkbox" id="compare-on">
+          <span>Optional: watch it side by side with</span>
+          <select id="compare-with" aria-label="Second processor"></select>
+        </label>
+
+        <h2 class="label"><span>C</span>Hardware <em>optional</em></h2>
+        <details class="fold">
+          <summary>Change the hardware settings</summary>
+          <div class="fold-body">
+            <div id="config"></div>
+            <button id="reset-config" class="btn small">Reset to defaults</button>
+          </div>
+        </details>
+
+        <div id="error" class="error hidden" role="alert"></div>
+
+        <button id="start" class="start">
+          <span>Start watching</span><b>→</b>
+        </button>
+        <p class="note" id="start-note"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 02 WATCH ================= -->
+  <section class="screen hidden" id="screen-watch">
+    <div id="compare-view" class="hidden">
+      <div class="narrator">
+        <div class="cycle-block"><small>Cycle</small><b id="clock3">0</b></div>
+        <div class="narrator-text">
+          <h1 id="cmp-title">Side by side</h1>
+          <p>Both processors run the same program, one clock cycle at a time. <button class="linkish" id="compare-off">Stop comparing</button></p>
+        </div>
+      </div>
+      <div class="legend cmp-legend">
+        <span><i class="sq s-issue"></i>Enter</span>
+        <span><i class="sq s-wait"></i>Wait</span>
+        <span><i class="sq s-exec"></i>Compute</span>
+        <span><i class="sq s-write"></i>Share</span>
+        <span><i class="sq s-commit"></i>Finish</span>
+        <span><i class="sq s-flush"></i>Flushed</span>
+      </div>
+      <div id="compare-cols" class="compare-cols"></div>
+      <div id="cmp-tmp" hidden></div>
+    </div>
+
+    <div id="single-view">
+    <div class="narrator">
+      <div class="cycle-block"><small>Cycle</small><b id="clock">0</b></div>
+      <div class="narrator-text">
+        <h1 id="narrator-title">Before the first cycle</h1>
+        <p id="narrator-sub"></p>
+      </div>
+    </div>
+    <ol id="story" class="story"></ol>
+
+    <div class="section-bar">
+      <h2>Where each instruction is</h2>
+      <div class="switch" role="tablist">
+        <button class="on" data-view="journey" role="tab">Progress</button>
+        <button data-view="timeline" role="tab">Timeline</button>
+      </div>
+    </div>
+
+    <div id="view-journey">
+      <div class="legend">
+        <span><i class="sq s-issue"></i>Enter</span>
+        <span><i class="sq s-wait"></i>Wait for inputs</span>
+        <span><i class="sq s-exec"></i>Compute</span>
+        <span><i class="sq s-write"></i>Share result</span>
+        <span><i class="sq s-commit"></i>Finish</span>
+        <span><i class="sq s-flush"></i>Flushed (wrong guess)</span>
+      </div>
+      <div id="journey" class="journey"></div>
+    </div>
+
+    <div id="view-timeline" class="hidden">
+      <p class="note">Rows are instructions, columns are clock cycles. The highlighted column is the current cycle.</p>
+      <div class="scroll"><table id="timeline" class="timeline"></table></div>
+      <div class="legend">
+        <span><b class="cell c-I">I</b>Enter (issue)</span>
+        <span><b class="cell c-E">E</b>Compute (execute)</span>
+        <span><b class="cell c-W">W</b>Share result (CDB)</span>
+        <span><b class="cell c-C">C</b>Finish (commit)</span>
+        <span><b class="cell c-F">F</b>Flushed</span>
+      </div>
+    </div>
+    </div>
+  </section>
+
+  <!-- ================= 03 INSIDE ================= -->
+  <section class="screen hidden" id="screen-inside">
+    <div class="inside-head">
+      <div class="cycle-block small"><small>Cycle</small><b id="clock2">0</b></div>
+      <div>
+        <h1 id="inside-title">Inside the processor</h1>
+        <p id="inside-sub">The hardware at this cycle. Step with the player below.</p>
+      </div>
+    </div>
+
+    <div id="inside-ooo" class="two-col">
+      <div>
+        <div class="section-bar"><h2><span class="term" data-tip="Waiting seats next to each calculator. An instruction sits here until its inputs arrive and a calculator is free.">Reservation stations</span></h2>
+          <span class="muted">where instructions wait for their inputs</span></div>
+        <div id="stations" class="stations"></div>
+      </div>
+      <div id="rob-col">
+        <div class="section-bar"><h2><span class="term" data-tip="A queue in program order. Instructions may compute in any order, but they leave this queue (finish) strictly in order, so the result is always correct.">Reorder buffer</span></h2>
+          <span class="muted">leaves from the top, in program order</span></div>
+        <div id="rob" class="rob"></div>
+      </div>
+      <div id="norob-col" class="hidden">
+        <div class="section-bar"><h2>No reorder buffer</h2><span class="muted">the 1967 design</span></div>
+        <div class="norob-note">
+          <p>Results go from the bus <b>straight into the registers</b>. An instruction is finished as soon as it shares its result, even if older ones are still computing.</p>
+          <p>Instructions wait for a <b>seat name</b> (like <span class="tag">MUL0</span>) instead of a ticket.</p>
+          <p>Nothing can be undone, so at every <b>branch</b> new instructions stop entering until the branch knows where to go.</p>
+          <p id="norob-branch" class="norob-branch hidden"></p>
+        </div>
+      </div>
+    </div>
+    <p id="inside-inorder" class="inorder-note hidden">The in-order processor has no reservation stations and no reorder buffer. When the next instruction isn't ready, everything behind it waits. Choose an <b>Out of order</b> processor in <a href="#setup">01 Setup</a> to see the extra hardware.</p>
+
+    <div class="two-col" id="state-cols">
+      <div>
+        <div class="section-bar"><h2>Registers</h2>
+          <span class="muted">yellow = new value on its way · <button id="toggle-regs" class="linkish">show all 32</button></span></div>
+        <div id="regs" class="regs"></div>
+        <p id="memory-note" class="note"></p>
+      </div>
+      <div id="memory-col">
+        <div class="section-bar"><h2>Memory</h2><span class="muted">only addresses that were written</span></div>
+        <div id="memory" class="memory"></div>
+      </div>
+    </div>
+    <p class="note hint-link">Tip: hover over any ticket like <span class="tag">ROB0</span> to see everywhere that instruction appears.</p>
+  </section>
+
+  <!-- ================= 04 RESULTS ================= -->
+  <section class="screen hidden" id="screen-results">
+    <div class="screen-head">
+      <span class="screen-no">04</span>
+      <div>
+        <h1>Results</h1>
+        <p id="results-sub"></p>
+      </div>
+    </div>
+
+    <div class="result-hero" id="hero"></div>
+
+    <div class="stat-line" id="stat-line"></div>
+    <details class="fold">
+      <summary>Show the details</summary>
+      <div class="stat-row" id="stats"></div>
+    </details>
+
+    <div class="section-bar">
+      <h2 id="compare-title">Your program, in order vs. out of order</h2>
+      <div class="switch" role="tablist" id="compare-switch">
+        <button class="on" data-chart="instr" role="tab">Each instruction</button>
+        <button data-chart="widths" role="tab">Issue widths</button>
+        <button data-chart="programs" role="tab">All examples</button>
+      </div>
+    </div>
+    <p class="note" id="chart-caption"></p>
+    <div id="chart-instr" class="chart"></div>
+    <div id="chart-widths" class="chart hidden"></div>
+    <div id="chart-programs" class="chart hidden"></div>
+  </section>
+
+  <div class="player-space" id="player-space"></div>
+
+  <!-- ================= Player: on Watch and Inside ================= -->
+  <nav class="player hidden" id="player" aria-label="Cycle controls">
+    <div class="pbtns">
+      <button id="first" class="pbtn" title="Back to the start">⏮</button>
+      <button id="prev" class="pbtn" title="Previous cycle (←)">◀</button>
+      <button id="play" class="pbtn play" title="Play / pause (Space)">▶ Play</button>
+      <button id="next" class="pbtn" title="Next cycle (→)">▶</button>
+      <button id="last" class="pbtn" title="Jump to the end">⏭</button>
+    </div>
+    <div class="scrub">
+      <input id="slider" type="range" min="0" max="0" value="0" aria-label="Cycle">
+      <div id="ticks" class="ticks"></div>
+    </div>
+    <div class="pinfo">
+      <span id="cycle-label">cycle <b>0</b> / 0</span>
+      <select id="speed" aria-label="Playback speed">
+        <option value="1400">Slow</option>
+        <option value="800" selected>Normal</option>
+        <option value="350">Fast</option>
       </select>
+    </div>
+  </nav>
 
-      <h2>Program</h2>
-      <select id="example"></select>
-      <textarea id="source" spellcheck="false" wrap="off"></textarea>
+  <!-- ================= How it works ================= -->
+  <div id="guide" class="overlay hidden" role="dialog" aria-label="How it works">
+    <div class="sheet">
+      <button class="close" data-close="guide" aria-label="Close">×</button>
+      <h2>How it works</h2>
+      <p>A processor gets a list of instructions. A simple one runs them strictly one after another, so if one waits for a slow result, everything behind it waits too.</p>
+      <p><b>Tomasulo's algorithm</b> lets the processor skip ahead: any instruction whose inputs are ready can run, even if an older one is still waiting. Every instruction passes five stops:</p>
+      <dl class="glossary">
+        <dt><i class="sq s-issue"></i>Enter <small>issue</small></dt>
+        <dd>It gets a waiting seat (reservation station) and a numbered ticket in the reorder buffer, like <code>ROB3</code>.</dd>
+        <dt><i class="sq s-wait"></i>Wait for inputs</dt>
+        <dd>If it needs a result that isn't ready, it waits for that ticket. It does <em>not</em> block anyone else.</dd>
+        <dt><i class="sq s-exec"></i>Compute <small>execute</small></dt>
+        <dd>A calculator (ALU, multiplier or memory unit) works on it for a few cycles. Multiplying is slower than adding.</dd>
+        <dt><i class="sq s-write"></i>Share result <small>CDB write</small></dt>
+        <dd>The result is announced on the <b>common data bus</b>. Everyone waiting for that ticket picks it up at once.</dd>
+        <dt><i class="sq s-commit"></i>Finish <small>commit</small></dt>
+        <dd>Instructions leave the <b>reorder buffer</b> in their original order, and only then change the real registers or memory. That keeps the final answer identical to the simple processor's.</dd>
+      </dl>
+      <h3>Branches and guessing</h3>
+      <p>A branch like <code>bne x2, x0, loop</code> decides which instruction comes next, but it only knows once it has computed. With a reorder buffer the processor <b>guesses</b> (branch prediction) and keeps going. Nothing is saved before it finishes in order, so a wrong guess is easy to undo: when the branch reaches the front of the reorder buffer, every instruction behind it is <b>flushed</b> (thrown away) and fetching restarts on the right path.</p>
+      <p>The <b>2-bit predictor</b> remembers each branch: it needs two wrong guesses in a row to change its mind, so a loop branch is guessed wrong only at the start and at the end.</p>
+      <p>Without a reorder buffer there is no way to undo, so the processor waits at every branch. The in-order processor waits too.</p>
+      <h3>Words you'll see</h3>
+      <dl class="glossary compact">
+        <dt>ROB0, ROB1…</dt><dd>Ticket numbers. "Waiting for ROB2" means waiting for the result of the instruction holding ticket 2.</dd>
+        <dt>ALU0, MUL1…</dt><dd>Seat names. Without a reorder buffer, instructions wait for a seat instead of a ticket.</dd>
+        <dt>Flush</dt><dd>Throwing away instructions that were started after a wrong guess. They never change registers or memory.</dd>
+        <dt>Cycle</dt><dd>One tick of the processor's clock. Fewer cycles = faster.</dd>
+        <dt>IPC</dt><dd>Instructions per cycle: how many finish per tick on average. Higher is better.</dd>
+        <dt>Stall</dt><dd>A cycle where something had to wait.</dd>
+        <dt>Forwarding</dt><dd>A load takes a value straight from an older, unfinished store instead of reading memory.</dd>
+      </dl>
+    </div>
+  </div>
 
-      <h2>Hardware</h2>
-      <div id="config" class="config-grid"></div>
-
-      <button id="run" class="primary">Run simulation</button>
-      <div id="error" class="error hidden"></div>
-    </aside>
-
-    <!-- Right column: results -->
-    <section class="results">
-      <div class="stats">
-        <div class="stat"><span>Total cycles</span><strong id="m-cycles">–</strong></div>
-        <div class="stat"><span>Speedup vs in-order</span><strong id="m-speedup">–</strong></div>
-        <div class="stat"><span>IPC</span><strong id="m-ipc">–</strong></div>
-        <div class="stat"><span>CPI</span><strong id="m-cpi">–</strong></div>
-        <div class="stat"><span>CDB utilization</span><strong id="m-cdb">–</strong></div>
-        <div class="stat"><span>Unit utilization</span><strong id="m-units" class="stat-sub">–</strong></div>
-        <div class="stat"><span>Issue stalls</span><strong id="m-stalls">–</strong></div>
-      </div>
-
-      <div class="panel controls">
-        <button id="first" title="First cycle">⏮</button>
-        <button id="prev" title="Previous cycle (←)">◀</button>
-        <button id="play" class="primary" title="Play / pause (space)">▶ Play</button>
-        <button id="next" title="Next cycle (→)">▶</button>
-        <button id="last" title="Last cycle">⏭</button>
-        <input id="slider" type="range" min="0" max="0" value="0">
-        <span id="cycle-label" class="cycle-label">Cycle 0</span>
-      </div>
-
-      <div class="panel cdb-bar" id="cdb"></div>
-
-      <div class="grid-2">
-        <div class="panel">
-          <h2>Instruction status</h2>
-          <table id="timing"></table>
-        </div>
-        <div class="panel">
-          <h2>Events this cycle</h2>
-          <ul id="events" class="events"></ul>
-        </div>
-      </div>
-
-      <div class="panel">
-        <h2>Pipeline diagram</h2>
-        <div class="scroll"><table id="pipeline" class="pipeline"></table></div>
-        <div class="legend">
-          <span class="cell-I">I</span> issue
-          <span class="cell-E">E</span> execute
-          <span class="cell-W">W</span> write (CDB)
-          <span class="cell-C">C</span> commit
+  <!-- ================= Tour ================= -->
+  <div id="tour" class="overlay hidden" role="dialog" aria-label="Quick tour">
+    <div class="sheet tour">
+      <button class="close" data-close="tour" aria-label="Close">×</button>
+      <div id="tour-body"></div>
+      <div class="tour-nav">
+        <span id="tour-dots" class="tour-dots"></span>
+        <div>
+          <button id="tour-skip" class="btn">Skip</button>
+          <button id="tour-next" class="btn dark">Next</button>
         </div>
       </div>
+    </div>
+  </div>
 
-      <div class="grid-2">
-        <div class="panel">
-          <h2>Reservation stations</h2>
-          <table id="rs"></table>
-        </div>
-        <div class="panel">
-          <h2>Reorder buffer</h2>
-          <table id="rob"></table>
-        </div>
-      </div>
-
-      <div class="grid-3">
-        <div class="panel">
-          <h2>Register status</h2>
-          <div id="regstatus" class="chips"></div>
-        </div>
-        <div class="panel">
-          <h2>Registers (changed)</h2>
-          <div id="regs" class="chips"></div>
-        </div>
-        <div class="panel">
-          <h2>Memory</h2>
-          <div id="memory" class="chips"></div>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="compare-head">
-          <h2>Comparison &amp; Charts (In-Order vs. Tomasulo + ROB)</h2>
-          <div class="compare-legend">
-            <span class="dot ino"></span>In-Order
-            <span class="dot tom"></span>Tomasulo + ROB
-          </div>
-        </div>
-        <div class="grid-2">
-          <div>
-            <h3>Current Program Across Issue Widths (IPC)</h3>
-            <div id="chart-widths" class="chart"></div>
-          </div>
-          <div>
-            <h3>All Example Programs (Total Cycles)</h3>
-            <div id="chart-programs" class="chart"></div>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
+  <div id="tip" class="tip hidden"></div>
 
   <script src="/static/app.js"></script>
 </body>

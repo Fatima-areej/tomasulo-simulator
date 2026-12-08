@@ -8,7 +8,8 @@ def test_defaults_match_readme():
 
 def test_partial_override_keeps_other_values():
     c = Config.from_dict({"latency": {"mul": 10}})
-    assert c.latency == {"add": 1, "sub": 1, "mul": 10, "lw": 3, "sw": 2}
+    assert c.latency["mul"] == 10
+    assert c.latency["add"] == 1 and c.latency["div"] == 10 and c.latency["lw"] == 3
 
 def test_configs_do_not_share_dicts():
     a, b = Config(), Config()
@@ -18,7 +19,8 @@ def test_configs_do_not_share_dicts():
 @pytest.mark.parametrize("bad", [
     {"rob_size": 0},
     {"isue_width": 4},                 # typo
-    {"latency": {"div": 5}},           # unknown op
+    {"latency": {"mod": 5}},           # unknown op
+    {"branch_predictor": "always"},
     {"unit_count": {"alu": -1}},
 ])
 def test_invalid_config_rejected(bad):

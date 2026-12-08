@@ -20,6 +20,7 @@ def test_compare_programs_returns_metrics_and_speedup():
     rows = compare_programs(progs, Config())
     assert [r["name"] for r in rows] == ["ind", "mix"]
     assert rows[1]["speedup"] > 1.0
+    assert "norob" in rows[1] and rows[1]["norob_speedup"] > 1.0
 
 
 def test_api_compare_endpoint():
@@ -28,4 +29,24 @@ def test_api_compare_endpoint():
     assert res.status_code == 200
     data = res.get_json()
     assert [r["width"] for r in data["by_width"]] == [1, 2, 4]
-    assert len(data["by_program"]) >= 5
+    assert len(data["by_program"]) >= 7
+
+
+def test_api_simulate_norob_and_trace():
+    client = app.test_client()
+    src = "addi x1, x0, 3\nbeq x1, x1, skip\naddi x5, x0, 99\nskip:\nadd x6, x1, x1"
+    for mode in ("tomasulo", "norob", "inorder"):
+        res = client.post("/api/simulate", json={"source": src, "mode": mode,
+                                                 "config": {"branch_predictor": "not_taken"}})
+        assert res.status_code == 200, res.get_json()
+        data = res.get_json()
+        assert len(data["program"]) == len(data["timing"])
+        assert data["metrics"]["branches"]["branches"] == 1
+    flushed = [t for t in data["timing"] if t["squashed"] is not None]
+    assert flushed == []                            # in-order never guesses
+
+
+def test_api_simulate_reports_infinite_loop():
+    client = app.test_client()
+    res = client.post("/api/simulate", json={"source": "loop:\nbeq x0, x0, loop"})
+    assert res.status_code == 400 and "infinite loop" in res.get_json()["error"]

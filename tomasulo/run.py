@@ -2,9 +2,16 @@ import argparse
 import sys
 
 from .config import Config
-from .engine import TomasuloSim
+from .engine import NoROBSim, TomasuloSim
 from .inorder import InOrderSim
 from .isa import parse_file
+
+
+SIMULATORS = {
+    "tomasulo": (TomasuloSim, "Tomasulo + ROB"),
+    "norob": (NoROBSim, "Tomasulo without a ROB"),
+    "inorder": (InOrderSim, "In-Order Baseline"),
+}
 
 
 def fmt_exec(t):
@@ -14,11 +21,16 @@ def fmt_exec(t):
 
 
 def print_table(sim):
-    print(f"\n{'Instruction':<22}{'Issue':>6}{'Execute':>10}{'Write':>7}{'Commit':>8}")
-    print("-" * 53)
-    for instr, t in zip(sim.program, sim.timing):
+    last = "Done" if getattr(sim, "use_rob", True) is False else "Commit"
+    print(f"\n{'Instruction':<22}{'Issue':>6}{'Execute':>10}{'Write':>7}{last:>12}")
+    print("-" * 57)
+    for instr, t in zip(sim.trace, sim.timing):
         write = "-" if t.write is None else t.write
-        print(f"{instr.text:<22}{t.issue:>6}{fmt_exec(t):>10}{write:>7}{t.commit:>8}")
+        if t.squashed is not None:
+            end = f"flushed {t.squashed}"
+        else:
+            end = str(t.commit)
+        print(f"{instr.text:<22}{t.issue:>6}{fmt_exec(t):>10}{write:>7}{end:>12}")
 
 
 def main():
@@ -30,7 +42,8 @@ def main():
     p.add_argument("--commit", type=int, help="commit width")
     p.add_argument("--rob", type=int, help="ROB size")
     p.add_argument("--pipelined", action="store_true", default=None, help="pipelined functional units")
-    p.add_argument("--mode", choices=["tomasulo", "inorder"], default="tomasulo",
+    p.add_argument("--predictor", choices=["2bit", "not_taken", "taken"], help="branch predictor")
+    p.add_argument("--mode", choices=list(SIMULATORS), default="tomasulo",
                    help="scheduler mode (default: tomasulo)")
     p.add_argument("--trace", action="store_true", help="print what happens every cycle")
     p.add_argument("--config", help="JSON config file (flags override it)")
@@ -42,6 +55,7 @@ def main():
         "commit_width": a.commit,
         "rob_size": a.rob,
         "pipelined_units": a.pipelined,
+        "branch_predictor": a.predictor,
     }.items() if v is not None}
 
     base = Config.from_file(a.config).to_dict() if a.config else {}
@@ -53,8 +67,11 @@ def main():
         print("Error: program is empty.", file=sys.stderr)
         sys.exit(1)
 
-    sim_cls = InOrderSim if a.mode == "inorder" else TomasuloSim
-    sim = sim_cls(program, cfg).run()
+    try:
+        sim = SIMULATORS[a.mode][0](program, cfg).run()
+    except RuntimeError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     if a.trace:
         for snap in sim.history:
@@ -66,16 +83,20 @@ def main():
 
     m = sim.metrics()
     util = ", ".join(f"{u.upper()} {v:.0%}" for u, v in m["unit_utilization"].items())
-    mode_label = "In-Order Baseline" if a.mode == "inorder" else "Tomasulo + ROB"
+    mode_label = SIMULATORS[a.mode][1]
     print(f"\nMode: {mode_label}   Config: {cfg.summary()}")
     print_table(sim)
     print(f"\nTotal cycles: {m['cycles']}   IPC: {m['ipc']:.2f}   CPI: {m['cpi']:.2f}")
-    if a.mode == "tomasulo":
+    if a.mode != "inorder":
         baseline = InOrderSim(program, cfg).run()
         speedup = baseline.total_cycles / sim.total_cycles
         print(f"Baseline (in-order): {baseline.total_cycles} cycles   Speedup: {speedup:.2f}x")
     print(f"Unit utilization: {util}   CDB utilization: {m['cdb_utilization']:.0%}")
     print(f"Stall cycles by cause: {sim.stalls}")
+    b = m["branches"]
+    if b["branches"]:
+        print(f"Branches: {b['branches']}   Mispredicted: {b['mispredicted']}   "
+              f"Instructions flushed: {b['flushed']}")
     changed = {f"x{r}": v for r, v in sim.regs.items() if v != r}
     print(f"Registers changed: {changed}")
     print(f"Memory: {sim.memory}")

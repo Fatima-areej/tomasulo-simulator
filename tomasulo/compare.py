@@ -3,7 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .config import Config
-from .engine import TomasuloSim
+from .engine import NoROBSim, TomasuloSim
 from .inorder import InOrderSim
 from .isa import Instruction, parse_file, parse_program
 
@@ -19,13 +19,16 @@ def _with_width(cfg: Config, width: int) -> Config:
 
 
 def compare_pair(program: list[Instruction], cfg: Config) -> dict:
-    """Run both InOrderSim and TomasuloSim on the same program and config."""
+    """Run the in-order baseline, Tomasulo + ROB and Tomasulo without a ROB on the same program."""
     ino = InOrderSim(program, cfg).run()
     tom = TomasuloSim(program, cfg).run()
+    norob = NoROBSim(program, cfg).run()
     return {
         "inorder": ino.metrics(),
         "tomasulo": tom.metrics(),
+        "norob": norob.metrics(),
         "speedup": round(ino.total_cycles / tom.total_cycles, 2),
+        "norob_speedup": round(ino.total_cycles / norob.total_cycles, 2),
     }
 
 
@@ -52,13 +55,13 @@ def compare_programs(programs: dict[str, list[Instruction]], base_cfg: Config) -
 def print_comparison(base_cfg: Config, widths: tuple[int, ...] = (1, 2, 4)):
     programs = {p.stem: parse_file(str(p)) for p in sorted(PROGRAMS_DIR.glob("*.s"))}
     print(f"\nComparison across programs ({base_cfg.summary()})")
-    print(f"{'Program':<14}{'In-Order':>10}{'Tomasulo':>10}{'Speedup':>9}"
+    print(f"{'Program':<14}{'In-Order':>10}{'No ROB':>10}{'Tomasulo':>10}{'Speedup':>9}"
           f"{'InO IPC':>10}{'Tom IPC':>10}")
-    print("-" * 63)
+    print("-" * 73)
     prog_rows = compare_programs(programs, base_cfg)
     for r in prog_rows:
-        ino, tom = r["inorder"], r["tomasulo"]
-        print(f"{r['name']:<14}{ino['cycles']:>10}{tom['cycles']:>10}"
+        ino, tom, nr = r["inorder"], r["tomasulo"], r["norob"]
+        print(f"{r['name']:<14}{ino['cycles']:>10}{nr['cycles']:>10}{tom['cycles']:>10}"
               f"{r['speedup']:>8.2f}x{ino['ipc']:>10.2f}{tom['ipc']:>10.2f}")
 
     print(f"\nIssue-width scaling (widths {list(widths)})")
@@ -89,12 +92,15 @@ def save_charts(out_dir: Path, prog_rows: list[dict], width_data: dict[str, list
     x = list(range(len(names)))
     w = 0.36
     fig, ax = plt.subplots(figsize=(8, 4.5))
-    ax.bar([i - w / 2 for i in x], ino_cycles, width=w, label="In-Order Baseline")
-    ax.bar([i + w / 2 for i in x], tom_cycles, width=w, label="Tomasulo + ROB")
+    nr_cycles = [r["norob"]["cycles"] for r in prog_rows]
+    w = 0.27
+    ax.bar([i - w for i in x], ino_cycles, width=w, label="In-Order Baseline")
+    ax.bar(x, nr_cycles, width=w, label="Tomasulo, no ROB")
+    ax.bar([i + w for i in x], tom_cycles, width=w, label="Tomasulo + ROB")
     ax.set_xticks(x)
     ax.set_xticklabels(names)
     ax.set_ylabel("Total Cycles (lower is better)")
-    ax.set_title("Total Cycles: In-Order vs. Tomasulo + ROB")
+    ax.set_title("Total Cycles: In-Order vs. Tomasulo (with and without a ROB)")
     ax.legend()
     fig.tight_layout()
     fig.savefig(out_dir / "cycles_comparison.png", dpi=150)

@@ -33,6 +33,7 @@ python -m tomasulo.run programs/mixed.s --config configs/wide4.json
 python -m tomasulo.run programs/loop.s --mode norob
 python -m tomasulo.run programs/branch.s --predictor not_taken --trace
 python -m tomasulo.compare              (all programs, all three modes)
+python -m tomasulo.compare --charts-dir charts    (also saves PNG charts)
 ```
 
 Web interface, with step and play controls, at http://localhost:5000:
@@ -49,7 +50,7 @@ python -m tomasulo.server
 | `tomasulo/config.py` | Hardware settings, their defaults and validation |
 | `tomasulo/engine.py` | The simulator: reservation stations, renaming, CDB, ROB, branch prediction and flush (`TomasuloSim`), and the no-ROB variant (`NoROBSim`) |
 | `tomasulo/inorder.py` | The in-order baseline (`InOrderSim`) |
-| `tomasulo/compare.py` | Runs all three modes across programs and issue widths |
+| `tomasulo/compare.py` | Runs all three modes across programs, plus the two experiments: Experiment 1 changes only issue width (1, 2, 4), Experiment 2 scales issue width, commit width, CDBs and ALUs together |
 | `tomasulo/run.py` | Command line tool |
 | `tomasulo/server.py`, `tomasulo/static/` | Web interface (Flask server and page) |
 | `programs/` | Example programs. Any `.s` file here also shows up in the web page |

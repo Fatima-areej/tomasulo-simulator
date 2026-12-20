@@ -1,4 +1,5 @@
 import argparse
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,17 @@ def _with_width(cfg: Config, width: int) -> Config:
         cfg,
         issue_width=width,
         commit_width=max(cfg.commit_width, width),
+    )
+
+
+def _scaled(cfg: Config, width: int) -> Config:
+    """Experiment 2: grow issue width, commit width, CDBs and ALUs together."""
+    return replace(
+        cfg,
+        issue_width=width,
+        commit_width=width,
+        cdb_count=width,
+        unit_count={**cfg.unit_count, "alu": width},
     )
 
 
@@ -43,6 +55,12 @@ def compare_widths(program: list[Instruction], base_cfg: Config,
     return rows
 
 
+def compare_scaled(program: list[Instruction], base_cfg: Config,
+                   widths: tuple[int, ...] = (1, 2, 4)) -> list[dict]:
+    """Compare In-Order vs Tomasulo as the whole machine is scaled up."""
+    return [{"width": w, **compare_pair(program, _scaled(base_cfg, w))} for w in widths]
+
+
 def compare_programs(programs: dict[str, list[Instruction]], base_cfg: Config) -> list[dict]:
     """Compare In-Order vs Tomasulo across multiple named programs."""
     rows = []
@@ -64,20 +82,26 @@ def print_comparison(base_cfg: Config, widths: tuple[int, ...] = (1, 2, 4)):
         print(f"{r['name']:<14}{ino['cycles']:>10}{nr['cycles']:>10}{tom['cycles']:>10}"
               f"{r['speedup']:>8.2f}x{ino['ipc']:>10.2f}{tom['ipc']:>10.2f}")
 
-    print(f"\nIssue-width scaling (widths {list(widths)})")
-    print(f"{'Program':<14}{'Width':>7}{'In-Order':>10}{'Tomasulo':>10}{'Speedup':>9}")
-    print("-" * 50)
-    width_data = {}
-    for name, prog in programs.items():
-        w_rows = compare_widths(prog, base_cfg, widths)
-        width_data[name] = w_rows
-        for r in w_rows:
-            print(f"{name:<14}{r['width']:>6}w{r['inorder']['cycles']:>10}"
-                  f"{r['tomasulo']['cycles']:>10}{r['speedup']:>8.2f}x")
-    return prog_rows, width_data
+    def width_table(title, run):
+        print(f"\n{title} (widths {list(widths)})")
+        print(f"{'Program':<14}{'Width':>7}{'In-Order':>10}{'Tomasulo':>10}{'Speedup':>9}{'Tom IPC':>10}")
+        print("-" * 60)
+        data = {}
+        for name, prog in programs.items():
+            data[name] = run(prog, base_cfg, widths)
+            for r in data[name]:
+                print(f"{name:<14}{r['width']:>6}w{r['inorder']['cycles']:>10}"
+                      f"{r['tomasulo']['cycles']:>10}{r['speedup']:>8.2f}x{r['tomasulo']['ipc']:>10.2f}")
+        return data
+
+    width_data = width_table("Experiment 1: issue width only, other resources fixed", compare_widths)
+    scaled_data = width_table("Experiment 2: issue width, commit width, CDBs and ALUs scaled together",
+                              compare_scaled)
+    return prog_rows, width_data, scaled_data
 
 
-def save_charts(out_dir: Path, prog_rows: list[dict], width_data: dict[str, list[dict]]):
+def save_charts(out_dir: Path, prog_rows: list[dict], width_data: dict[str, list[dict]],
+                scaled_data: dict[str, list[dict]]):
     try:
         import matplotlib.pyplot as plt
     except ImportError:
@@ -106,31 +130,36 @@ def save_charts(out_dir: Path, prog_rows: list[dict], width_data: dict[str, list
     fig.savefig(out_dir / "cycles_comparison.png", dpi=150)
     plt.close(fig)
 
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    for name, rows in width_data.items():
-        ax.plot([r["width"] for r in rows], [r["tomasulo"]["ipc"] for r in rows],
-                marker="o", label=f"{name} (Tomasulo)")
-    ax.set_xticks([r["width"] for r in next(iter(width_data.values()))])
-    ax.set_xlabel("Issue Width (N-way)")
-    ax.set_ylabel("IPC (higher is better)")
-    ax.set_title("Tomasulo IPC Scaling Across Issue Widths")
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(out_dir / "ipc_scaling.png", dpi=150)
-    plt.close(fig)
+    for data, title, filename in (
+        (width_data, "Experiment 1: Tomasulo IPC, issue width only", "ipc_scaling.png"),
+        (scaled_data, "Experiment 2: Tomasulo IPC, whole machine scaled", "ipc_scaled.png"),
+    ):
+        fig, ax = plt.subplots(figsize=(8, 4.5))
+        for name, rows in data.items():
+            ax.plot([r["width"] for r in rows], [r["tomasulo"]["ipc"] for r in rows],
+                    marker="o", label=name)
+        ax.set_xticks([r["width"] for r in next(iter(data.values()))])
+        ax.set_xlabel("Issue Width (N-way)")
+        ax.set_ylabel("IPC (higher is better)")
+        ax.set_title(title)
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(out_dir / filename, dpi=150)
+        plt.close(fig)
     print(f"\nSaved charts to {out_dir}")
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")   # Windows consoles default to cp1252
     p = argparse.ArgumentParser(description="Compare In-Order vs. Tomasulo + ROB across programs and widths")
     p.add_argument("--config", help="JSON config file")
     p.add_argument("--charts-dir", help="Optional directory to save matplotlib PNG charts")
     a = p.parse_args()
 
     cfg = Config.from_file(a.config) if a.config else Config()
-    prog_rows, width_data = print_comparison(cfg)
+    prog_rows, width_data, scaled_data = print_comparison(cfg)
     if a.charts_dir:
-        save_charts(Path(a.charts_dir), prog_rows, width_data)
+        save_charts(Path(a.charts_dir), prog_rows, width_data, scaled_data)
 
 
 if __name__ == "__main__":

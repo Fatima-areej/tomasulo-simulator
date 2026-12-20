@@ -50,3 +50,12 @@ def test_api_simulate_reports_infinite_loop():
     client = app.test_client()
     res = client.post("/api/simulate", json={"source": "loop:\nbeq x0, x0, loop"})
     assert res.status_code == 400 and "infinite loop" in res.get_json()["error"]
+
+
+def test_compare_scaled_grows_the_whole_machine():
+    from tomasulo.compare import compare_scaled
+    prog = parse_program("\n".join(f"add x{i}, x1, x2" for i in range(3, 11)))
+    rows = compare_scaled(prog, Config())
+    assert [r["width"] for r in rows] == [1, 2, 4]
+    ipcs = [r["tomasulo"]["ipc"] for r in rows]
+    assert ipcs[0] < ipcs[1] < ipcs[2]

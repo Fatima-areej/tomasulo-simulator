@@ -55,7 +55,7 @@ const EXAMPLE_INFO = {
   mixed: { title: "Mixed", text: "A slow multiply, a dependent add and some independent work. Start here." },
   dependent: { title: "Dependent chain", text: "Every instruction needs the one before it, so out of order can't help much." },
   independent: { title: "Independent", text: "No instruction needs another. Watch how many run side by side." },
-  long_mul: { title: "Long multiply", text: "Slow multiplies compete for the one multiplier while quick adds slip past." },
+  long_mul: { title: "Long multiply", text: "One add waits for a slow multiply, while the independent adds after it run during the multiply." },
   memory: { title: "Memory", text: "A store, then loads that read it. Shows a load taking a value straight from a store." },
   loop: { title: "Loop", text: "A branch jumps back 8 times. See guessing pay off, and the no-ROB processor stop at every branch." },
   branch: { title: "Wrong guess", text: "A slow divide decides a branch. The guess is wrong, so started work gets flushed." },

@@ -15,9 +15,9 @@ let defaults = null;      // default hardware config from the server
 let programs = {};        // example name -> source
 let activeExample = null; // selected example, or null for the user's own code
 let issueInfo = [];       // per instruction run: { seat, tag } from its issue event (out-of-order only)
-let screen = "setup";
+let screen = "home";
 
-const SCREENS = ["setup", "watch", "inside", "results"];
+const SCREENS = ["home", "setup", "watch", "inside", "results"];
 const PLAYER_SCREENS = ["watch", "inside"];
 
 const $ = (id) => document.getElementById(id);
@@ -63,17 +63,21 @@ const EXAMPLE_INFO = {
 
 // ---------------------------------------------------------------- screens
 function showScreen(name) {
-  if (!SCREENS.includes(name)) name = "setup";
+  if (!SCREENS.includes(name)) name = "home";
   const changed = name !== screen;
   screen = name;
   SCREENS.forEach((s) => $("screen-" + s).classList.toggle("hidden", s !== name));
+  // the home page shows only the logo; tabs and help buttons appear once you start
+  document.body.classList.toggle("on-home", name === "home");
   document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.screen === name));
   const hasPlayer = PLAYER_SCREENS.includes(name) && !!result;
   $("player").classList.toggle("hidden", !hasPlayer);
   document.body.classList.toggle("has-player", hasPlayer);
-  $("context").classList.toggle("hidden", name === "setup" || !result);
+  $("context").classList.toggle("hidden", name === "home" || name === "setup" || !result);
   if (!hasPlayer) stop();
   if (changed) window.scrollTo(0, 0);
+  // first time someone reaches Setup, offer the tour (the home page has its own button)
+  if (changed && name === "setup" && !localStorage.getItem("tomasulo-tour-seen")) showTour(0);
 }
 
 function updateContext() {
@@ -207,6 +211,7 @@ async function runSimulation() {
   $("slider").max = totalCycles();
   renderTicks();
   renderResults();
+  renderHome();
   renderInstrCompare();
   setCaption();
   $("inside-ooo").classList.toggle("hidden", !isOoo());
@@ -303,44 +308,67 @@ function renderResults() {
     else if (cyc.tomasulo > cyc.norob) robNote = `Here waiting at branches was cheaper than guessing: ${plural(rb.mispredicted, "wrong guess")} cost the ROB processor ${plural(cyc.tomasulo - cyc.norob, "cycle")}.`;
   }
 
-  const maxC = Math.max(...MODES.map((k) => cyc[k] || 0), 1);
-  const race = `<div class="race">${MODES.filter((k) => cyc[k] != null).map((k) =>
-    `<div class="race-row ${k === mode ? "me" : ""}"><span>${MODE_NAME[k]}</span><div class="race-track"><div class="race-fill ${k === "inorder" ? "ino" : k === "norob" ? "nrb" : "tom"}" style="width:${(cyc[k] / maxC) * 100}%"></div></div><b>${cyc[k]}</b></div>`).join("")}
-  </div>${robNote ? `<p class="rob-note">${robNote}</p>` : ""}`;
-
-  $("results-sub").textContent = `${MODE_NAME[mode]} processor · ${result.summary}`;
+  $("results-sub").textContent = `${cap(programName())} on the ${MODE_NAME[mode]} processor, compared with the other two on the same hardware.`;
   $("hero").innerHTML = `<div class="hero-num">${m.cycles}<small>cycles</small></div>
-    <div class="hero-text"><h2>${line}</h2>${race}</div>`;
+    <div class="hero-text"><h2>${line}</h2>${raceHtml(cyc, mode)}${robNote ? `<p class="rob-note">${robNote}</p>` : ""}</div>`;
 
-  const stalls = Object.entries(m.stalls).filter(([, v]) => v > 0);
+  // Headline numbers, always visible
+  const stalls = Object.entries(m.stalls).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const totalStalls = stalls.reduce((s, [, v]) => s + v, 0);
+  const speed = mode === "inorder" ? 1 : ino / m.cycles;
+  const kpi = (label, tip, num, unit, text, cls = "") => `<div class="kpi ${cls}">
+      <div class="stat-label"><span class="term" data-tip="${tip}">${label}</span></div>
+      <div class="kpi-num">${num}${unit ? `<small>${unit}</small>` : ""}</div><p>${text}</p></div>`;
+  const kpis = [
+    kpi("Speedup", "How many times faster than the in order processor on the same program and hardware.",
+      speed.toFixed(2), "×", mode === "inorder" ? "this is the baseline" : speed > 1.005 ? `faster than in order (${ino} cycles)` : speed < 0.995 ? `slower than in order (${ino} cycles)` : `same as in order (${ino} cycles)`,
+      speed > 1.005 ? "good" : speed < 0.995 ? "bad" : ""),
+    kpi("IPC", "Instructions per cycle: how many instructions finish per clock tick on average. Higher is better.",
+      m.ipc.toFixed(2), "", `${plural(m.instructions, "instruction")} in ${plural(m.cycles, "cycle")}`),
+    kpi("CPI", "Cycles per instruction: the average number of clock ticks each instruction costs. Lower is better.",
+      m.cpi.toFixed(2), "", "cycles per instruction"),
+    kpi("Stalled cycles", "Cycles where something had to wait, each counted under one main cause.",
+      totalStalls, "", totalStalls ? `mostly ${STALL_INFO[stalls[0][0]]?.label || stalls[0][0]}` : "nothing ever had to wait"),
+  ];
+  if (b.branches) kpis.push(kpi("Branches", "Branch instructions run, and how many were guessed wrong.",
+    b.branches, "", mode === "tomasulo" ? `${plural(b.mispredicted, "wrong guess")}${b.flushed ? `, ${plural(b.flushed, "instruction")} flushed` : ""}` : "waited for each one"));
+  $("kpis").innerHTML = kpis.join("");
+  $("kpis").style.setProperty("--n", kpis.length);
+
+  // Where the time went, and how busy the hardware was
   const maxStall = Math.max(...stalls.map(([, v]) => v), 1);
   const stallRows = totalStalls === 0
-    ? `<p>Nothing ever had to wait to enter.</p>`
+    ? `<p class="note">Nothing ever had to wait.</p>`
     : `<div class="mini">${stalls.map(([k, v]) => `<div class="mini-row"><span>${STALL_INFO[k]?.label || k}</span>
         <span class="bar"><i style="width:${(v / maxStall) * 100}%;background:${STALL_INFO[k]?.color || "#999"}"></i></span><b>${v}</b></div>`).join("")}</div>`;
   const units = Object.entries(m.unit_utilization).map(([u, v]) => `<div class="mini-row"><span>${cap(UNIT_NAME[u] || u)}</span>
     <span class="bar"><i style="width:${v * 100}%;background:var(--exec)"></i></span><b>${Math.round(v * 100)}%</b></div>`).join("");
-
-  // One quiet summary line; the full breakdown sits in the "Show the details" fold.
-  const topStall = stalls.sort((a, b) => b[1] - a[1])[0];
-  const busiest = Object.entries(m.unit_utilization).sort((a, b) => b[1] - a[1])[0];
-  $("stat-line").innerHTML = [
-    `<span><b>${m.ipc.toFixed(2)}</b> instructions per cycle</span>`,
-    totalStalls === 0 ? `<span><b>0</b> cycles waiting</span>`
-      : `<span><b>${totalStalls}</b> stalled cycles, mostly ${STALL_INFO[topStall[0]]?.label || topStall[0]}</span>`,
-    b.branches ? `<span><b>${b.branches}</b> branch${b.branches === 1 ? "" : "es"}${mode === "tomasulo" ? `, <b>${b.mispredicted}</b> guessed wrong${b.flushed ? ` (${plural(b.flushed, "instruction")} flushed)` : ""}` : ", waited for each one"}</span>` : "",
-    busiest ? `<span>Busiest: <b>${UNIT_NAME[busiest[0]] || busiest[0]} ${Math.round(busiest[1] * 100)}%</b></span>` : "",
-  ].join("");
-
   $("stats").innerHTML = `
-    <div class="stat"><div class="stat-label"><span class="term" data-tip="Instructions per cycle: on average, how many instructions finish each clock tick. Higher is better.">Speed · IPC</span></div>
-      <div class="stat-num">${m.ipc.toFixed(2)}</div>
-      <p>instructions finish per cycle on average (${m.instructions} instructions in ${m.cycles} cycles).</p></div>
-    <div class="stat"><div class="stat-label"><span class="term" data-tip="Cycles where the next instruction couldn't enter the processor, by reason.">Cycles spent waiting</span></div>
-      <div class="stat-num">${totalStalls}</div>${stallRows}</div>
-    <div class="stat"><div class="stat-label"><span class="term" data-tip="The share of cycles each kind of calculator was working.">How busy the hardware was</span></div>
-      <div class="mini">${units}<div class="mini-row"><span>Result bus</span><span class="bar"><i style="width:${m.cdb_utilization * 100}%;background:var(--ink)"></i></span><b>${Math.round(m.cdb_utilization * 100)}%</b></div></div></div>`;
+    <div class="panel"><h3>Where the time went <span>${plural(totalStalls, "stalled cycle")}</span></h3>${stallRows}</div>
+    <div class="panel"><h3>How busy the hardware was <span>share of cycles in use</span></h3>
+      <div class="mini">${units}<div class="mini-row"><span>Result bus (CDB)</span><span class="bar"><i style="width:${m.cdb_utilization * 100}%;background:var(--ink)"></i></span><b>${Math.round(m.cdb_utilization * 100)}%</b></div></div></div>`;
+}
+
+// Cycles on all three processors as bars, with the speedup over in order beside each
+function raceHtml(cyc, me) {
+  const maxC = Math.max(...MODES.map((k) => cyc[k] || 0), 1);
+  return `<div class="race">${MODES.filter((k) => cyc[k] != null).map((k) => {
+    const x = cyc.inorder / cyc[k];
+    const xs = k === "inorder" ? "baseline" : `${x.toFixed(2)}×`;
+    return `<div class="race-row ${k === me ? "me" : ""}"><span>${MODE_NAME[k]}</span><div class="race-track"><div class="race-fill ${k === "inorder" ? "ino" : k === "norob" ? "nrb" : "tom"}" style="width:${(cyc[k] / maxC) * 100}%"></div></div><b>${cyc[k]}</b><i class="race-x ${x > 1.005 ? "up" : x < 0.995 ? "down" : ""}">${xs}</i></div>`;
+  }).join("")}</div>`;
+}
+
+// The home page shows the three processors racing on the loaded program
+function renderHome() {
+  const cyc = Object.fromEntries(MODES.map((k) => [k, runs[k]?.metrics.cycles ?? null]));
+  if (cyc.inorder == null || cyc.tomasulo == null) { $("home-proof").innerHTML = ""; return; }
+  const x = cyc.inorder / cyc.tomasulo;
+  $("home-proof").innerHTML = `<p class="home-kicker">On the “${esc(programName())}” example</p>
+    <div class="proof-num">${x.toFixed(2)}<small>×</small></div>
+    <p class="proof-text">${x > 1.005 ? "faster with out of order execution and a reorder buffer" : "no gain here: this program leaves nothing to run ahead"}</p>
+    ${raceHtml(cyc, "tomasulo")}
+    <p class="note">Cycles to finish. Fewer is better.</p>`;
 }
 
 // One bar per row: how much faster out of order is. The raw numbers sit in small print.
@@ -1127,6 +1155,9 @@ async function init() {
 
   $("open-guide").onclick = () => $("guide").classList.remove("hidden");
   $("open-tour").onclick = () => showTour(0);
+  $("home-tour").onclick = () => showTour(0);
+  $("home-guide").onclick = () => $("guide").classList.remove("hidden");
+  $("watch-again").onclick = () => { goTo(0); location.hash = "#watch"; play(); };
   document.querySelectorAll("[data-close]").forEach((b) => { b.onclick = () => closeOverlay(b.dataset.close); });
   document.querySelectorAll(".overlay").forEach((d) => {
     d.addEventListener("click", (e) => { if (e.target === d) closeOverlay(d.id); });
@@ -1136,10 +1167,10 @@ async function init() {
   setupTooltips();
 
   window.addEventListener("hashchange", () => showScreen(location.hash.slice(1)));
-  screen = location.hash.slice(1) || "setup";
+  screen = location.hash.slice(1) || "home";
   await runSimulation();
   showScreen(screen);
-  if (!localStorage.getItem("tomasulo-tour-seen")) showTour(0);
+  if (screen === "setup" && !localStorage.getItem("tomasulo-tour-seen")) showTour(0);
 }
 
 init();

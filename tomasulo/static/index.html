@@ -14,7 +14,7 @@
 
   <!-- ================= Header + section navigation ================= -->
   <header class="top">
-    <a class="brand" href="#setup">
+    <a class="brand" href="#home">
       <span class="mark">T</span>
       <span class="brand-text"><b>Tomasulo Simulator</b><small>Out-of-order execution, one clock cycle at a time</small></span>
     </a>
@@ -35,6 +35,32 @@
     <span id="ctx-text"></span>
     <a href="#setup">Change</a>
   </div>
+
+  <!-- ================= HOME ================= -->
+  <section class="screen hidden" id="screen-home">
+    <div class="home-hero">
+      <div class="home-intro">
+        <h1 class="home-title">Watch a processor<br>run <span>out of order.</span></h1>
+        <p class="home-lead">Pick a small program, press play, and see how Tomasulo's algorithm lets instructions skip ahead, one clock cycle at a time.</p>
+        <div class="home-cta">
+          <a class="start home-start" href="#setup"><span>Start learning</span><b>→</b></a>
+          <button class="btn" id="home-tour">Quick tour</button>
+          <button class="btn" id="home-guide">How it works</button>
+        </div>
+      </div>
+      <aside class="home-proof" id="home-proof" aria-live="polite"></aside>
+    </div>
+
+    <ol class="home-stops">
+      <li class="s1"><b>Enter</b><span>gets a seat and a ticket</span></li>
+      <li class="s2"><b>Wait</b><span>for the results it needs</span></li>
+      <li class="s3"><b>Compute</b><span>on a free unit</span></li>
+      <li class="s4"><b>Share</b><span>its result on the bus</span></li>
+      <li class="s5"><b>Finish</b><span>in program order</span></li>
+    </ol>
+
+    <footer class="home-foot">Rudaina Aamir · Areej Fatima · Hamna Siddiqui</footer>
+  </section>
 
   <!-- ================= 01 SETUP ================= -->
   <section class="screen" id="screen-setup">
@@ -242,11 +268,8 @@
 
     <div class="result-hero" id="hero"></div>
 
-    <div class="stat-line" id="stat-line"></div>
-    <details class="fold">
-      <summary>Show the details</summary>
-      <div class="stat-row" id="stats"></div>
-    </details>
+    <div class="kpis" id="kpis"></div>
+    <div class="breakdown" id="stats"></div>
 
     <div class="section-bar">
       <h2 id="compare-title">Your program, in order vs. out of order</h2>
@@ -260,6 +283,12 @@
     <div id="chart-instr" class="chart"></div>
     <div id="chart-widths" class="chart hidden"></div>
     <div id="chart-programs" class="chart hidden"></div>
+
+    <div class="result-actions">
+      <button class="btn dark" id="watch-again">▶ Watch it again</button>
+      <a class="btn" href="#setup">Try another program or processor</a>
+      <a class="btn" href="#inside">See the hardware</a>
+    </div>
   </section>
 
   <div class="player-space" id="player-space"></div>

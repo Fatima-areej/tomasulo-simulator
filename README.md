@@ -8,7 +8,6 @@ A cycle accurate simulator of **Tomasulo's algorithm with a Reorder Buffer**, wi
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-111111?style=flat-square&logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/web-Flask-111111?style=flat-square&logo=flask&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-88%20passing-00875a?style=flat-square)
 ![ISA](https://img.shields.io/badge/ISA-RISC--V%20subset-e3000f?style=flat-square)
 
 ![Home screen](docs/images/home.png)
